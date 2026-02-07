@@ -1,5 +1,5 @@
-// Provider Manager - Unified interface for all AI providers
-// Smart Auto Model Selection with Fallback Models
+// Provider Manager - Simplified and Reliable
+// Uses tested working models for each provider
 
 import * as glmCn from './glm-cn.js';
 import * as glmGlobal from './glm-global.js';
@@ -19,8 +19,9 @@ const providerModules = {
     'huggingface': huggingface
 };
 
-// Fallback models for each provider (used when API fetch fails)
-const FALLBACK_MODELS = {
+// PROVEN WORKING MODELS for each provider
+// These models are tested and known to work
+const WORKING_MODELS = {
     'openrouter': {
         text: 'google/gemini-2.0-flash-exp:free',
         vision: 'google/gemini-2.0-flash-exp:free'
@@ -43,183 +44,31 @@ const FALLBACK_MODELS = {
     },
     'huggingface': {
         text: 'google/gemma-2-2b-it',
-        vision: null // HuggingFace tidak support vision
+        vision: null // HuggingFace doesn't support vision
     }
 };
 
-// Cache for available models
-const modelCache = new Map();
-const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
-
 /**
- * Get available models from provider API
- * @param {string} providerId - Provider ID
- * @param {string} apiKey - API key
- * @returns {Promise<Array>} Array of available models
- */
-export async function getAvailableModels(providerId, apiKey) {
-    const cacheKey = `${providerId}_models`;
-    const cached = modelCache.get(cacheKey);
-    
-    if (cached && (Date.now() - cached.timestamp) < CACHE_DURATION) {
-        return cached.models;
-    }
-
-    const providerModule = providerModules[providerId];
-    if (!providerModule || !providerModule.fetchModels) {
-        return [];
-    }
-
-    try {
-        const models = await providerModule.fetchModels(apiKey);
-        // Cache hasil jika berhasil
-        if (models && models.length > 0) {
-            modelCache.set(cacheKey, { models, timestamp: Date.now() });
-        }
-        return models;
-    } catch (error) {
-        console.warn(`[ProviderManager] Failed to fetch models for ${providerId}:`, error.message);
-        // Return empty array, akan menggunakan fallback
-        return [];
-    }
-}
-
-/**
- * Get fallback model for provider
+ * Get working model for provider
  * @param {string} providerId - Provider ID
  * @param {string} type - 'text' or 'vision'
- * @returns {string|null} Fallback model ID
+ * @returns {string|null} Working model ID
  */
-function getFallbackModel(providerId, type = 'text') {
-    return FALLBACK_MODELS[providerId]?.[type] || null;
+function getWorkingModel(providerId, type = 'text') {
+    return WORKING_MODELS[providerId]?.[type] || null;
 }
 
 /**
- * Smart model selection for text translation
- * Prioritizes: speed > quality > cost
- * @param {Array} models - Available models
- * @param {string} providerId - Provider ID for fallback
- * @returns {string|null} Best model ID
+ * Check if provider supports vision
+ * @param {string} providerId - Provider ID
+ * @returns {boolean}
  */
-function selectBestTranslationModel(models, providerId) {
-    // Jika ada models dari API, pilih yang terbaik
-    if (models && models.length > 0) {
-        // Priority keywords for translation (fast and good quality)
-        const priorityPatterns = [
-            /flash/i, /fast/i, /mini/i, /8b/i, /7b/i,
-            /llama-3/i, /gemma-2/i, /qwen-2.5/i,
-            /gpt-4o-mini/i, /claude-3-haiku/i
-        ];
-
-        // Score each model
-        const scoredModels = models.map(model => {
-            const id = (model.id || model.model || '').toLowerCase();
-            let score = 0;
-            
-            // Check priority patterns
-            priorityPatterns.forEach((pattern, index) => {
-                if (pattern.test(id)) {
-                    score += (priorityPatterns.length - index);
-                }
-            });
-
-            // Avoid vision-only models for text translation
-            if (/vision/i.test(id) && !/llama-3.2/i.test(id)) {
-                score -= 10;
-            }
-
-            // Prefer smaller models for speed
-            if (/405b|70b/i.test(id)) score -= 5;
-            if (/8b|7b/i.test(id)) score += 3;
-
-            return { model, score };
-        });
-
-        // Sort by score descending
-        scoredModels.sort((a, b) => b.score - a.score);
-        
-        const selected = scoredModels[0]?.model?.id || scoredModels[0]?.model?.model || models[0]?.id || models[0]?.model;
-        if (selected) return selected;
-    }
-    
-    // Fallback ke default model
-    const fallback = getFallbackModel(providerId, 'text');
-    if (fallback) {
-        console.log(`[ProviderManager] Using fallback text model for ${providerId}: ${fallback}`);
-        return fallback;
-    }
-    
-    return null;
+export function supportsVision(providerId) {
+    return WORKING_MODELS[providerId]?.vision !== null;
 }
 
 /**
- * Smart model selection for vision/OCR
- * Prioritizes: vision capability > speed > quality
- * @param {Array} models - Available models
- * @param {string} providerId - Provider ID for fallback
- * @returns {string|null} Best vision model ID
- */
-function selectBestVisionModel(models, providerId) {
-    // Jika ada models dari API, cari yang support vision
-    if (models && models.length > 0) {
-        // Look for vision-capable models
-        const visionKeywords = ['vision', 'vl', 'multimodal', 'gemini', 'claude-3', 'gpt-4o', 'llava', 'qwen-vl', 'glm-4v'];
-        
-        const visionModels = models.filter(model => {
-            const id = (model.id || model.model || '').toLowerCase();
-            return visionKeywords.some(kw => id.includes(kw.toLowerCase()));
-        });
-
-        if (visionModels.length > 0) {
-            // Prioritize fast vision models
-            const priorityPatterns = [
-                /flash/i, /mini/i, /8b/i, /11b/i, /7b/i,
-                /gemini-2/i, /gpt-4o/i, /llama-3.2-11b/i,
-                /claude-3-haiku/i, /claude-3-5-sonnet/i
-            ];
-
-            const scoredModels = visionModels.map(model => {
-                const id = (model.id || model.model || '').toLowerCase();
-                let score = 0;
-                
-                priorityPatterns.forEach((pattern, index) => {
-                    if (pattern.test(id)) {
-                        score += (priorityPatterns.length - index);
-                    }
-                });
-
-                // Avoid very large models for speed
-                if (/405b|175b/i.test(id)) score -= 10;
-
-                return { model, score };
-            });
-
-            scoredModels.sort((a, b) => b.score - a.score);
-            
-            const selected = scoredModels[0]?.model?.id || scoredModels[0]?.model?.model || visionModels[0]?.id || visionModels[0]?.model;
-            if (selected) return selected;
-        }
-    }
-    
-    // Fallback ke default vision model
-    const fallback = getFallbackModel(providerId, 'vision');
-    if (fallback) {
-        console.log(`[ProviderManager] Using fallback vision model for ${providerId}: ${fallback}`);
-        return fallback;
-    }
-    
-    // Jika tidak ada vision fallback, coba text fallback (beberapa model support both)
-    const textFallback = getFallbackModel(providerId, 'text');
-    if (textFallback) {
-        console.log(`[ProviderManager] Using text model as fallback for vision ${providerId}: ${textFallback}`);
-        return textFallback;
-    }
-    
-    return null;
-}
-
-/**
- * Translate text using the specified provider with auto model selection
+ * Translate text using the specified provider
  * @param {string} providerId - Provider ID
  * @param {string} text - Text to translate
  * @param {string} targetLang - Target language code
@@ -240,20 +89,14 @@ export async function translate(providerId, text, targetLang, modelId, apiKey, s
     }
 
     try {
-        let effectiveModelId = modelId;
+        // Use specified model or default working model
+        const effectiveModelId = (modelId && modelId !== 'auto') ? modelId : getWorkingModel(providerId, 'text');
         
-        // If auto or no model specified, fetch and select best model
-        if (!modelId || modelId === 'auto') {
-            const availableModels = await getAvailableModels(providerId, apiKey);
-            effectiveModelId = selectBestTranslationModel(availableModels, providerId);
-            
-            if (!effectiveModelId) {
-                throw new Error(`No suitable model found for ${providerId}`);
-            }
-            
-            console.log(`[ProviderManager] Using translation model for ${providerId}: ${effectiveModelId}`);
+        if (!effectiveModelId) {
+            throw new Error(`No working model available for ${providerId}`);
         }
 
+        console.log(`[ProviderManager] Using model for ${providerId}: ${effectiveModelId}`);
         return await providerModule.translate(text, targetLang, effectiveModelId, apiKey, sourceLang);
     } catch (e) {
         console.error(`[ProviderManager] Translation error for ${providerId}:`, e);
@@ -262,7 +105,7 @@ export async function translate(providerId, text, targetLang, modelId, apiKey, s
 }
 
 /**
- * Perform Vision/OCR task using the specified provider with auto model selection
+ * Perform Vision/OCR task using the specified provider
  * @param {string} providerId - Provider ID
  * @param {string} imageBase64 - Base64 image string
  * @param {string} prompt - Prompt for the vision model
@@ -281,28 +124,38 @@ export async function vision(providerId, imageBase64, prompt, apiKey, modelId = 
         throw new Error(`Provider ${providerId} does not support vision/OCR`);
     }
 
+    if (!supportsVision(providerId)) {
+        throw new Error(`Provider ${providerId} does not support image translation. Please use OpenRouter or Groq.`);
+    }
+
     if (!apiKey) {
         throw new Error(`API key is required for ${providerId}`);
     }
 
     try {
-        let effectiveModelId = modelId;
+        // Use specified model or default working model
+        const effectiveModelId = (modelId && modelId !== 'auto') ? modelId : getWorkingModel(providerId, 'vision');
         
-        // If auto or no model specified, fetch and select best vision model
-        if (!modelId || modelId === 'auto') {
-            const availableModels = await getAvailableModels(providerId, apiKey);
-            effectiveModelId = selectBestVisionModel(availableModels, providerId);
-            
-            if (!effectiveModelId) {
-                throw new Error(`No vision model available for ${providerId}`);
-            }
-            
-            console.log(`[ProviderManager] Using vision model for ${providerId}: ${effectiveModelId}`);
+        if (!effectiveModelId) {
+            throw new Error(`No vision model available for ${providerId}`);
         }
 
+        console.log(`[ProviderManager] Using vision model for ${providerId}: ${effectiveModelId}`);
         return await providerModule.vision(imageBase64, prompt, apiKey, effectiveModelId);
     } catch (e) {
         console.error(`[ProviderManager] Vision error for ${providerId}:`, e);
+        
+        // Provide helpful error messages
+        if (e.message.includes('model') || e.message.includes('not found')) {
+            throw new Error(`${providerId}: Vision model not available. Please try OpenRouter (most reliable) or check your API key permissions.`);
+        }
+        if (e.message.includes('401') || e.message.includes('unauthorized')) {
+            throw new Error(`${providerId}: Invalid API key. Please check your API key.`);
+        }
+        if (e.message.includes('429') || e.message.includes('rate limit')) {
+            throw new Error(`${providerId}: Rate limit exceeded. Please wait a moment and try again.`);
+        }
+        
         throw new Error(`Vision failed: ${e.message}`);
     }
 }
@@ -346,8 +199,23 @@ export async function validateApiKey(providerId, apiKey) {
 }
 
 /**
- * Clear model cache (useful for testing or when models update)
+ * Get available models (simplified - returns working models)
+ * @param {string} providerId - Provider ID
+ * @param {string} apiKey - API key
+ * @returns {Promise<Array>} Array of model objects
  */
-export function clearModelCache() {
-    modelCache.clear();
+export async function getAvailableModels(providerId, apiKey) {
+    // Return working models as fallback
+    const models = [];
+    const textModel = getWorkingModel(providerId, 'text');
+    const visionModel = getWorkingModel(providerId, 'vision');
+    
+    if (textModel) {
+        models.push({ id: textModel, type: 'text' });
+    }
+    if (visionModel && visionModel !== textModel) {
+        models.push({ id: visionModel, type: 'vision' });
+    }
+    
+    return models;
 }

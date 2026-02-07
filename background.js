@@ -91,6 +91,11 @@ async function processTranslation(data) {
     const apiKey = await getApiKey(provider);
     if (!apiKey) throw new Error(`API Key untuk ${provider} kosong. Cek pengaturan.`);
 
+    // Check if provider supports vision
+    if (!providerManager.supportsVision(provider)) {
+        throw new Error(`${provider} tidak mendukung translate gambar. Gunakan OpenRouter atau Groq.`);
+    }
+
     const langObj = LANGUAGES.find(l => l.code === targetLang);
     const langName = langObj ? langObj.name : 'Indonesian';
 
@@ -106,6 +111,10 @@ async function processTranslation(data) {
         // Parse Result with improved error handling
         const textBlocks = parseMangaOutput(rawContent);
         
+        if (!textBlocks || textBlocks.length === 0) {
+            throw new Error('Tidak ada teks terdeteksi. Coba zoom in pada gambar atau ganti provider.');
+        }
+        
         // Return both text blocks and viewport info for accurate positioning
         return {
             textBlocks: textBlocks,
@@ -114,7 +123,7 @@ async function processTranslation(data) {
 
     } catch (e) {
         logError('API Call Failed:', e);
-        throw new Error(e.message);
+        throw e;
     }
 }
 
