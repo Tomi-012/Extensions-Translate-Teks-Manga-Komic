@@ -96,52 +96,38 @@ async function processTranslation(data) {
  * Generate optimized prompt for manga/comic text detection and translation
  */
 function generateMangaPrompt(targetLang) {
-    return `You are an expert manga and comic translator. Analyze the image carefully.
+    return `You are an expert manga and comic translator. Analyze the image and return ONLY a JSON array.
+
+STRICT REQUIREMENTS:
+1. Output MUST be valid JSON array ONLY
+2. NO text before or after the JSON
+3. NO markdown formatting
+4. NO explanations
 
 TASK:
-1. FIND all text bubbles/containers in the image
-2. For each bubble: Determine the CENTER POINT and SIZE
-3. EXTRACT text and TRANSLATE to ${targetLang}
-4. RETURN coordinates as percentages (0-100)
+- Detect all text bubbles in the image
+- Extract text from each bubble
+- Translate to ${targetLang}
+- Return coordinates as percentages
 
-COORDINATE SYSTEM:
-- x = percentage from left edge (0 = left, 100 = right)
-- y = percentage from top edge (0 = top, 100 = bottom)
-- width = percentage of image width (5% = small, 30% = large)
-- height = percentage of image height (5% = small, 25% = large)
-
-BUBBLE SIZING GUIDE (be accurate):
-- Small bubble (1-3 words): width 8-15%, height 6-12%
-- Medium bubble (one sentence): width 15-25%, height 10-18%
-- Horizontal bubble (wide): width 25-40%, height 10-15%
-- Vertical bubble (tall/narrow): width 12-20%, height 20-35%
-- Large narration box: width 30-50%, height 20-30%
-
-IMPORTANT:
-- Center the overlay on the bubble area
-- Size should cover the text area
-- Don't make bubbles larger than necessary
-- Include all visible text containers
-
-DETECT:
-- Speech bubbles (ovals, clouds, rounds)
-- Rectangular boxes
-- Thought bubbles
-- Sound effects
-- Signs and labels
-
-RETURN FORMAT (JSON Array ONLY):
+JSON FORMAT:
 [
-  {"x": 25.5, "y": 35.2, "width": 12.0, "height": 7.5, "original": "Hi!", "translation": "Halo!"},
-  {"x": 45.0, "y": 55.0, "width": 25.0, "height": 10.0, "original": "Hello there!", "translation": "Halo!"},
-  {"x": 20.0, "y": 65.0, "width": 15.0, "height": 25.0, "original": "Vertical text", "translation": "Teks vertikal"}
+  {"x": number, "y": number, "width": number, "height": number, "original": "text", "translation": "translated"}
 ]
 
-Respond ONLY with the JSON array.`;
+EXAMPLES:
+Small bubble: {"x": 25, "y": 35, "width": 10, "height": 8, "original": "Hi!", "translation": "Halo!"}
+Medium bubble: {"x": 40, "y": 50, "width": 20, "height": 12, "original": "Hello!", "translation": "Halo!"}
+Wide bubble: {"x": 30, "y": 60, "width": 35, "height": 10, "original": "Long text here", "translation": "Teks panjang di sini"}
+
+REMEMBER:
+- x, y: position in percentage (0-100)
+- width, height: size in percentage (0-100)
+- Return ONLY the JSON array, nothing else`;
 }
 
 /**
- * Parse manga/comic OCR output with better error handling
+ * Parse manga/comic OCR output with robust error handling
  */
 function parseMangaOutput(text) {
     if (!text) {
@@ -149,46 +135,110 @@ function parseMangaOutput(text) {
         return [];
     }
 
+    log('Raw AI response:', text.substring(0, 200) + '...');
+
     try {
-        // Clean the text
+        // Step 1: Clean the text aggressively
         let cleanText = text
             .replace(/```json\s*/gi, '')
             .replace(/```\s*/g, '')
+            .replace(/^\s*json\s*/i, '')
             .trim();
 
-        // Try to find JSON array
+        // Step 2: Find JSON array - try multiple patterns
+        let jsonStr = null;
+        
+        // Pattern 1: Standard array
         const arrayMatch = cleanText.match(/\[[\s\S]*\]/);
-        if (!arrayMatch) {
+        if (arrayMatch) {
+            jsonStr = arrayMatch[0];
+        }
+        
+        // Pattern 2: Array with code blocks
+        if (!jsonStr) {
+            const codeMatch = cleanText.match(/```[\s\S]*?```/);
+            if (codeMatch) {
+                jsonStr = codeMatch[0].replace(/```/g, '');
+            }
+        }
+        
+        // Pattern 3: Try to extract from text that has array-like content
+        if (!jsonStr) {
+            const startIdx = cleanText.indexOf('[');
+            const endIdx = cleanText.lastIndexOf(']');
+            if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+                jsonStr = cleanText.substring(startIdx, endIdx + 1);
+            }
+        }
+
+        if (!jsonStr) {
             logError('No JSON array found in response');
-            log('Raw response:', text);
+            log('Full response:', text);
             return [];
         }
 
-        const jsonStr = arrayMatch[0];
-        const arr = JSON.parse(jsonStr);
+        // Step 3: Parse JSON
+        let arr;
+        try {
+            arr = JSON.parse(jsonStr);
+        } catch (parseError) {
+            // Try to fix common JSON issues
+            log('JSON parse error, attempting to fix...');
+            
+            // Fix: Remove trailing commas
+            let fixedJson = jsonStr.replace(/,\s*([\]}])/g, '$1');
+            // Fix: Add quotes to unquoted keys
+            fixedJson = fixedJson.replace(/(\{|,\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*:)/g, '$1"$2"$3');
+            // Fix: Replace single quotes with double quotes
+            fixedJson = fixedJson.replace(/'/g, '"');
+            
+            try {
+                arr = JSON.parse(fixedJson);
+                log('Successfully fixed and parsed JSON');
+            } catch (fixError) {
+                logError('Failed to fix JSON:', fixError.message);
+                return [];
+            }
+        }
 
         if (!Array.isArray(arr)) {
             logError('Parsed data is not an array');
             return [];
         }
 
-        // Validate and normalize each item
+        if (arr.length === 0) {
+            log('Empty array returned');
+            return [];
+        }
+
+        // Step 4: Validate and normalize each item
         const validItems = arr.filter(item => {
-            return item && 
-                   (item.translation || item.translated || item.text) &&
-                   typeof item.x === 'number' || typeof item.x === 'string';
+            if (!item || typeof item !== 'object') return false;
+            
+            // Check for required fields
+            const hasTranslation = item.translation || item.translated || item.target || item.text;
+            const hasCoords = (typeof item.x !== 'undefined' && typeof item.y !== 'undefined') ||
+                             (typeof item.x === 'number' || typeof item.x === 'string');
+            
+            return hasTranslation && hasCoords;
         }).map(item => {
             // Normalize field names
-            const original = item.original || item.source || item.text || '';
-            const translation = item.translation || item.translated || item.target || item.text || '';
+            const original = String(item.original || item.source || item.text || '').trim();
+            const translation = String(item.translation || item.translated || item.target || item.text || '').trim();
             
-            // Parse coordinates
-            let x = parseFloat(item.x) || 0;
-            let y = parseFloat(item.y) || 0;
-            let width = parseFloat(item.width) || 10;
-            let height = parseFloat(item.height) || 5;
+            // Parse coordinates with fallbacks
+            let x = parseFloat(item.x);
+            let y = parseFloat(item.y);
+            let width = parseFloat(item.width);
+            let height = parseFloat(item.height);
 
-            // Validate ranges
+            // Validate and fix coordinates
+            if (isNaN(x)) x = 0;
+            if (isNaN(y)) y = 0;
+            if (isNaN(width) || width <= 0) width = 10;
+            if (isNaN(height) || height <= 0) height = 5;
+
+            // Clamp to valid ranges
             x = Math.max(0, Math.min(100, x));
             y = Math.max(0, Math.min(100, y));
             width = Math.max(3, Math.min(100, width));
@@ -199,16 +249,22 @@ function parseMangaOutput(text) {
                 y,
                 width,
                 height,
-                original: String(original).trim(),
-                translation: String(translation).trim()
+                original,
+                translation
             };
         }).filter(item => item.translation.length > 0);
 
-        log(`Parsed ${validItems.length} valid text blocks from ${arr.length} items`);
+        log(`Successfully parsed ${validItems.length} valid text blocks from ${arr.length} items`);
+        
+        if (validItems.length === 0 && arr.length > 0) {
+            logError('No valid items after filtering');
+            log('Sample item:', JSON.stringify(arr[0]));
+        }
+        
         return validItems;
 
     } catch (e) {
-        logError('Parse error:', e.message);
+        logError('Unexpected parse error:', e.message);
         log('Raw text:', text.substring(0, 500));
         return [];
     }
