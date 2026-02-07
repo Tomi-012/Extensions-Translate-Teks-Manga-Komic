@@ -98,44 +98,25 @@ async function processTranslation(data) {
  * Generate optimized prompt for manga/comic text detection and translation
  */
 function generateMangaPrompt(targetLang) {
-    return `You are an expert manga and comic translator. Analyze the image and return ONLY a JSON array.
+    return `Return ONLY a JSON array. No other text.
 
-STRICT REQUIREMENTS:
-1. Output MUST be valid JSON array ONLY - no extra text
-2. NO markdown, NO explanations, NO comments
+Task: Detect text bubbles in manga/comic image and translate to ${targetLang}.
 
-CRITICAL TASK - PRECISE POSITIONING:
-Detect ALL text bubbles and return their EXACT coordinates.
+JSON format:
+[{"x":0,"y":0,"width":0,"height":0,"original":"","translation":""}]
 
-COORDINATE SYSTEM (percentages 0-100):
-- x = distance from LEFT edge of image to LEFT edge of bubble
-- y = distance from TOP edge of image to TOP edge of bubble  
-- width = full width of bubble
-- height = full height of bubble
+Fields:
+- x: left position % (0-100)
+- y: top position % (0-100)  
+- width: bubble width % (0-100)
+- height: bubble height % (0-100)
+- original: original text
+- translation: translated text
 
-MEASUREMENT RULES:
-- Use the OUTERMOST edges of each bubble/container
-- Measure the complete white/colored area including borders
-- x,y = top-left corner of the bubble
-- width,height = total size from edge to edge
-- Be PRECISE - coordinates must place overlay exactly on the text
+Example:
+[{"x":20,"y":30,"width":15,"height":10,"original":"Hello","translation":"Halo"}]
 
-JSON FORMAT:
-[
-  {"x": 25.5, "y": 35.2, "width": 15.0, "height": 10.5, "original": "Hello!", "translation": "Halo!"}
-]
-
-EXAMPLES:
-Small bubble (1-2 words): {"x": 20.0, "y": 30.0, "width": 12.0, "height": 8.0, ...}
-Medium bubble (sentence): {"x": 35.0, "y": 45.0, "width": 25.0, "height": 12.0, ...}
-Wide bubble (horizontal): {"x": 25.0, "y": 60.0, "width": 40.0, "height": 10.0, ...}
-Tall bubble (vertical): {"x": 10.0, "y": 40.0, "width": 15.0, "height": 30.0, ...}
-
-REMEMBER:
-- Measure ACCURATELY from image edges
-- x,y = top-left corner (not center)
-- width,height = full bubble dimensions
-- Return valid JSON array ONLY`;
+Return ONLY the JSON array.`;
 }
 
 /**
@@ -147,74 +128,71 @@ function parseMangaOutput(text) {
         return [];
     }
 
-    log('Raw AI response:', text.substring(0, 200) + '...');
+    log('Raw AI response length:', text.length);
+    log('Raw AI response preview:', text.substring(0, 300));
 
     try {
-        // Step 1: Clean the text aggressively
+        // Step 1: Aggressive cleaning
         let cleanText = text
             .replace(/```json\s*/gi, '')
             .replace(/```\s*/g, '')
             .replace(/^\s*json\s*/i, '')
+            .replace(/^[^{\[]*/, '') // Remove text before array/object
+            .replace(/[^}\]]*$/, '') // Remove text after array/object
             .trim();
 
-        // Step 2: Find JSON array - try multiple patterns
+        log('Cleaned text preview:', cleanText.substring(0, 200));
+
+        // Step 2: Extract JSON array
         let jsonStr = null;
         
-        // Pattern 1: Standard array
-        const arrayMatch = cleanText.match(/\[[\s\S]*\]/);
-        if (arrayMatch) {
-            jsonStr = arrayMatch[0];
-        }
+        // Try to find array bounds
+        const startIdx = cleanText.indexOf('[');
+        const endIdx = cleanText.lastIndexOf(']');
         
-        // Pattern 2: Array with code blocks
-        if (!jsonStr) {
-            const codeMatch = cleanText.match(/```[\s\S]*?```/);
-            if (codeMatch) {
-                jsonStr = codeMatch[0].replace(/```/g, '');
-            }
-        }
-        
-        // Pattern 3: Try to extract from text that has array-like content
-        if (!jsonStr) {
-            const startIdx = cleanText.indexOf('[');
-            const endIdx = cleanText.lastIndexOf(']');
-            if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
-                jsonStr = cleanText.substring(startIdx, endIdx + 1);
-            }
+        if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+            jsonStr = cleanText.substring(startIdx, endIdx + 1);
+            log('Found JSON array from index', startIdx, 'to', endIdx);
         }
 
         if (!jsonStr) {
-            logError('No JSON array found in response');
+            logError('No JSON array brackets found in response');
             log('Full response:', text);
             return [];
         }
 
-        // Step 3: Parse JSON
+        // Step 3: Clean and parse JSON
         let arr;
         try {
+            // Remove any non-JSON characters before parsing
+            jsonStr = jsonStr.replace(/\n/g, ' ').replace(/\r/g, '');
             arr = JSON.parse(jsonStr);
+            log('Successfully parsed JSON');
         } catch (parseError) {
-            // Try to fix common JSON issues
-            log('JSON parse error, attempting to fix...');
+            log('JSON parse error:', parseError.message);
+            log('Attempting to fix JSON...');
             
-            // Fix: Remove trailing commas
-            let fixedJson = jsonStr.replace(/,\s*([\]}])/g, '$1');
-            // Fix: Add quotes to unquoted keys
-            fixedJson = fixedJson.replace(/(\{|,\s*)([a-zA-Z_][a-zA-Z0-9_]*)(\s*:)/g, '$1"$2"$3');
-            // Fix: Replace single quotes with double quotes
-            fixedJson = fixedJson.replace(/'/g, '"');
+            // Fix common JSON issues
+            let fixedJson = jsonStr
+                .replace(/,\s*([\]}])/g, '$1') // Remove trailing commas
+                .replace(/'/g, '"') // Replace single quotes
+                .replace(/([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*:/g, '$1"$2":') // Quote unquoted keys
+                .replace(/:\s*'([^']*?)'/g, ':"$1"'); // Quote single-quoted values
+            
+            log('Fixed JSON preview:', fixedJson.substring(0, 200));
             
             try {
                 arr = JSON.parse(fixedJson);
-                log('Successfully fixed and parsed JSON');
+                log('Successfully parsed fixed JSON');
             } catch (fixError) {
                 logError('Failed to fix JSON:', fixError.message);
+                log('Problematic JSON:', jsonStr.substring(0, 500));
                 return [];
             }
         }
 
         if (!Array.isArray(arr)) {
-            logError('Parsed data is not an array');
+            logError('Parsed data is not an array. Type:', typeof arr);
             return [];
         }
 
@@ -223,16 +201,32 @@ function parseMangaOutput(text) {
             return [];
         }
 
+        log(`Processing ${arr.length} items from AI response`);
+
         // Step 4: Validate and normalize each item
         const validItems = arr.filter(item => {
-            if (!item || typeof item !== 'object') return false;
+            if (!item || typeof item !== 'object') {
+                log('Invalid item (not an object):', item);
+                return false;
+            }
             
-            // Check for required fields
-            const hasTranslation = item.translation || item.translated || item.target || item.text;
-            const hasCoords = (typeof item.x !== 'undefined' && typeof item.y !== 'undefined') ||
-                             (typeof item.x === 'number' || typeof item.x === 'string');
+            // Check for translation field
+            const translation = item.translation || item.translated || item.target || item.text;
+            if (!translation) {
+                log('Item missing translation:', item);
+                return false;
+            }
             
-            return hasTranslation && hasCoords;
+            // Check for coordinates
+            const hasX = typeof item.x === 'number' || (typeof item.x === 'string' && !isNaN(parseFloat(item.x)));
+            const hasY = typeof item.y === 'number' || (typeof item.y === 'string' && !isNaN(parseFloat(item.y)));
+            
+            if (!hasX || !hasY) {
+                log('Item missing valid coordinates:', item);
+                return false;
+            }
+            
+            return true;
         }).map(item => {
             // Normalize field names
             const original = String(item.original || item.source || item.text || '').trim();
