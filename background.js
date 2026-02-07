@@ -56,8 +56,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 async function captureScreen() {
     log('Capturing screen...');
     try {
-        // High quality JPEG for better OCR
-        return await chrome.tabs.captureVisibleTab(null, { format: 'jpeg', quality: 90 });
+        // Capture viewport at high quality for accurate positioning
+        const screenshot = await chrome.tabs.captureVisibleTab(null, { format: 'png' });
+        log('Screenshot captured successfully');
+        return screenshot;
     } catch (e) {
         logError('Capture failed:', e);
         throw new Error('Gagal capture screen. Reload halaman ini.');
@@ -105,10 +107,19 @@ STRICT REQUIREMENTS:
 4. NO explanations
 
 TASK:
-- Detect all text bubbles in the image
+- Detect all text bubbles/containers in the image
+- Identify the EXACT boundaries of each text bubble (outer edges)
 - Extract text from each bubble
 - Translate to ${targetLang}
 - Return coordinates as percentages
+
+CRITICAL - ACCURATE POSITIONING:
+- x = left edge of bubble (percentage from left of image)
+- y = top edge of bubble (percentage from top of image)
+- width = full width of bubble (percentage of image width)
+- height = full height of bubble (percentage of image height)
+- Measure from the OUTERMOST edge of each bubble
+- Be PRECISE - these coordinates will place overlay directly on the bubble
 
 JSON FORMAT:
 [
@@ -116,13 +127,15 @@ JSON FORMAT:
 ]
 
 EXAMPLES:
-Small bubble: {"x": 25, "y": 35, "width": 10, "height": 8, "original": "Hi!", "translation": "Halo!"}
-Medium bubble: {"x": 40, "y": 50, "width": 20, "height": 12, "original": "Hello!", "translation": "Halo!"}
-Wide bubble: {"x": 30, "y": 60, "width": 35, "height": 10, "original": "Long text here", "translation": "Teks panjang di sini"}
+Small bubble: {"x": 25.0, "y": 35.0, "width": 12.0, "height": 9.0, "original": "Hi!", "translation": "Halo!"}
+Medium bubble: {"x": 40.0, "y": 50.0, "width": 22.0, "height": 14.0, "original": "Hello!", "translation": "Halo!"}
+Wide bubble: {"x": 30.0, "y": 60.0, "width": 38.0, "height": 12.0, "original": "Long text here", "translation": "Teks panjang di sini"}
+Tall bubble: {"x": 15.0, "y": 45.0, "width": 14.0, "height": 28.0, "original": "Vertical text", "translation": "Teks vertikal"}
 
 REMEMBER:
-- x, y: position in percentage (0-100)
-- width, height: size in percentage (0-100)
+- x, y: top-left corner position in percentage (0-100)
+- width, height: full bubble size in percentage (0-100)
+- Measure the COMPLETE bubble boundaries accurately
 - Return ONLY the JSON array, nothing else`;
 }
 

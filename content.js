@@ -399,7 +399,7 @@
   }
 
   /**
-   * Create a manga/comic overlay
+   * Create a manga/comic overlay with ACCURATE positioning
    */
   function createMangaOverlay(block, index, vw, vh) {
     try {
@@ -407,15 +407,16 @@
       overlay.className = 'st-text-box st-manga-text';
       overlay.dataset.index = index;
 
-      // Calculate pixel positions from percentages
+      // Calculate pixel positions from percentages with precision
+      // Koordinat x,y dari AI adalah posisi kiri-atas bubble dalam persentase
       let left = (block.x / 100) * vw;
       let top = (block.y / 100) * vh;
       let bubbleWidth = (block.width / 100) * vw;
       let bubbleHeight = (block.height / 100) * vh;
 
-      // Minimum sizes
-      bubbleWidth = Math.max(bubbleWidth, 30);
-      bubbleHeight = Math.max(bubbleHeight, 20);
+      // Pastikan minimum size yang wajar
+      bubbleWidth = Math.max(bubbleWidth, 25);
+      bubbleHeight = Math.max(bubbleHeight, 18);
 
       // Get translation text
       const translation = String(block.translation || '');
@@ -424,14 +425,17 @@
       overlay.dataset.bubbleWidth = bubbleWidth;
       overlay.dataset.bubbleHeight = bubbleHeight;
       overlay.dataset.translation = translation;
+      overlay.dataset.left = left;
+      overlay.dataset.top = top;
 
-      // Initial styling - will be adjusted after text measurement
+      // Initial styling - posisi harus tepat menimpa bubble asli
       overlay.style.cssText = `
         left: ${left.toFixed(1)}px;
         top: ${top.toFixed(1)}px;
+        width: ${bubbleWidth.toFixed(1)}px;
+        height: ${bubbleHeight.toFixed(1)}px;
         min-width: ${bubbleWidth.toFixed(1)}px;
         min-height: ${bubbleHeight.toFixed(1)}px;
-        max-width: ${(bubbleWidth * 1.5).toFixed(1)}px;
         
         position: fixed !important;
         display: inline-flex !important;
@@ -492,79 +496,84 @@
 
   /**
    * Adjust overlay size based on actual text content
+   * Tetap menjaga posisi tepat di atas bubble asli
    */
   function adjustOverlaySize(overlay, block, index) {
     try {
       const translation = overlay.dataset.translation || '';
       const charCount = translation.length;
       
-      // Get current dimensions
-      const rect = overlay.getBoundingClientRect();
+      // Get original bubble dimensions and position
       const bubbleWidth = parseFloat(overlay.dataset.bubbleWidth);
       const bubbleHeight = parseFloat(overlay.dataset.bubbleHeight);
+      const originalLeft = parseFloat(overlay.dataset.left);
+      const originalTop = parseFloat(overlay.dataset.top);
       
-      // Calculate optimal font size based on content
+      // Calculate optimal font size berdasarkan content
       let fontSize;
       
       if (charCount <= 5) {
-        // Very short text - larger font
-        fontSize = Math.min(14, bubbleHeight * 0.4);
+        fontSize = Math.min(13, bubbleHeight * 0.38);
       } else if (charCount <= 15) {
-        // Short text
-        fontSize = Math.min(12, bubbleHeight * 0.35);
+        fontSize = Math.min(11, bubbleHeight * 0.32);
       } else if (charCount <= 30) {
-        // Medium text
-        fontSize = Math.min(11, bubbleHeight * 0.3);
+        fontSize = Math.min(10, bubbleHeight * 0.28);
       } else if (charCount <= 60) {
-        // Long text
-        fontSize = Math.min(10, bubbleHeight * 0.25);
+        fontSize = Math.min(9, bubbleHeight * 0.24);
       } else {
-        // Very long text
-        fontSize = Math.min(9, bubbleHeight * 0.22);
+        fontSize = Math.min(8, bubbleHeight * 0.22);
       }
       
-      // Ensure minimum readability
-      fontSize = Math.max(8, fontSize);
+      // Pastikan minimum readability
+      fontSize = Math.max(7.5, fontSize);
       
       // Apply font size
       overlay.style.fontSize = fontSize + 'px';
       
-      // Calculate if text fits
+      // Calculate text fitting
       const avgCharWidth = fontSize * 0.55;
-      const availableWidth = bubbleWidth - 16; // padding
+      const padding = 8;
+      const availableWidth = bubbleWidth - (padding * 2);
       const charsPerLine = Math.floor(availableWidth / avgCharWidth);
       const linesNeeded = Math.ceil(charCount / Math.max(charsPerLine, 1));
-      const lineHeight = fontSize * 1.3;
+      const lineHeight = fontSize * 1.25;
       const textHeight = linesNeeded * lineHeight;
       
-      // Adjust size based on text needs
-      if (textHeight > bubbleHeight * 0.9) {
-        // Text needs more height - expand overlay
-        const newHeight = Math.min(textHeight + 16, bubbleHeight * 1.3);
-        overlay.style.height = newHeight + 'px';
-        overlay.style.minHeight = bubbleHeight + 'px';
-      } else {
-        // Text fits well
-        overlay.style.height = 'auto';
-        overlay.style.minHeight = bubbleHeight + 'px';
+      // Default: gunakan ukuran bubble asli untuk posisi yang akurat
+      let finalWidth = bubbleWidth;
+      let finalHeight = bubbleHeight;
+      let finalLeft = originalLeft;
+      let finalTop = originalTop;
+      
+      // Jika teks terlalu panjang, expand secara proportional
+      if (textHeight > bubbleHeight * 0.85) {
+        // Hitung berapa kali lipat height yang dibutuhkan
+        const heightRatio = textHeight / (bubbleHeight * 0.85);
+        finalHeight = Math.min(bubbleHeight * Math.min(heightRatio * 1.1, 1.4), bubbleHeight * 1.3);
+        
+        // Center vertical expansion
+        const heightDiff = finalHeight - bubbleHeight;
+        finalTop = originalTop - (heightDiff / 2);
       }
       
-      // Ensure width covers the bubble area
-      if (charCount > charsPerLine) {
-        // Multi-line, width should be sufficient
-        overlay.style.width = bubbleWidth + 'px';
-        overlay.style.minWidth = bubbleWidth + 'px';
-      } else {
-        // Single line - can be auto-width but min is bubble width
-        overlay.style.minWidth = bubbleWidth + 'px';
+      // Jika teks sangat panjang horizontal, expand width
+      if (charCount > charsPerLine * 2) {
+        finalWidth = Math.min(bubbleWidth * 1.2, bubbleWidth + 50);
+        const widthDiff = finalWidth - bubbleWidth;
+        finalLeft = originalLeft - (widthDiff / 2);
       }
       
-      // Border radius proportional to size
-      const currentHeight = overlay.getBoundingClientRect().height;
-      const borderRadius = Math.min(10, currentHeight * 0.2);
+      // Apply final dimensions and position
+      overlay.style.width = finalWidth.toFixed(1) + 'px';
+      overlay.style.height = finalHeight.toFixed(1) + 'px';
+      overlay.style.left = finalLeft.toFixed(1) + 'px';
+      overlay.style.top = finalTop.toFixed(1) + 'px';
+      
+      // Border radius proportional
+      const borderRadius = Math.min(10, Math.min(finalWidth, finalHeight) * 0.15);
       overlay.style.borderRadius = borderRadius + 'px';
       
-      log(`Adjusted bubble ${index}: chars=${charCount}, font=${fontSize.toFixed(1)}px, lines=${linesNeeded}`);
+      log(`Positioned bubble ${index}: ${finalLeft.toFixed(0)},${finalTop.toFixed(0)} ${finalWidth.toFixed(0)}x${finalHeight.toFixed(0)}px, font=${fontSize.toFixed(1)}px`);
       
     } catch (e) {
       logError('Error adjusting overlay:', e);
