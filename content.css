@@ -99,6 +99,41 @@
   height: 20px !important;
 }
 
+/* Calibration Button */
+#st-calibrate-btn {
+  position: fixed !important;
+  top: 15px !important;
+  right: 65px !important;
+  width: 44px !important;
+  height: 44px !important;
+  background: linear-gradient(135deg, #3b82f6, #2563eb) !important;
+  color: white !important;
+  border-radius: 50% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  z-index: 2147483650 !important;
+  border: 2px solid rgba(255, 255, 255, 0.8) !important;
+  box-shadow: 0 4px 12px rgba(59, 130, 246, 0.4) !important;
+  transition: all 0.2s ease !important;
+}
+
+#st-calibrate-btn:hover {
+  transform: scale(1.1) !important;
+  box-shadow: 0 6px 16px rgba(59, 130, 246, 0.6) !important;
+}
+
+#st-calibrate-btn.calibrating {
+  background: linear-gradient(135deg, #f59e0b, #d97706) !important;
+  animation: pulse 1s infinite !important;
+}
+
+#st-calibrate-btn svg {
+  width: 20px !important;
+  height: 20px !important;
+}
+
 /* TEXT-AWARE MANGA TEXT BOX */
 .st-text-box {
   position: fixed !important;

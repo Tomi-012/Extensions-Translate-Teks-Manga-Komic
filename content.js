@@ -1,5 +1,5 @@
 // Screen Translator Pro - Content Script
-// Optimized for Manga/Comic Translation with Text-Aware Sizing
+// Optimized for Manga/Comic Translation with Precise Positioning
 
 (function () {
   'use strict';
@@ -8,16 +8,19 @@
   const ICONS = {
     translate: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14h6"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>`,
     close: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
-    loading: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><path d="M4.93 19.07l2.83-2.83"/><path d="M16.24 7.76l2.83-2.83"/></svg>`
+    loading: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><path d="M4.93 19.07l2.83-2.83"/><path d="M16.24 7.76l2.83-2.83"/></svg>`,
+    settings: `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"></circle><path d="M12 1v6m0 6v6m4.22-10.22l4.24-4.24M6.34 17.66l-4.24 4.24M23 12h-6m-6 0H1m20.24 4.24l-4.24-4.24M6.34 6.34L2.1 2.1"></path></svg>`
   };
 
   // State
   let floatingBtn = null;
   let overlayContainer = null;
   let closeBtn = null;
+  let calibrateBtn = null;
   let isProcessing = false;
   let isOverlayVisible = false;
   let currentOverlays = [];
+  let positionOffset = { x: 0, y: 0 }; // Global offset untuk fine-tuning
 
   // Drag state
   let isDragging = false;
@@ -136,10 +139,124 @@
     closeBtn = document.createElement('div');
     closeBtn.id = 'st-close-btn';
     closeBtn.innerHTML = ICONS.close;
-    closeBtn.title = 'Clear translations';
+    closeBtn.title = 'Clear translations (ESC)';
     closeBtn.onclick = clearOverlays;
     closeBtn.style.display = 'none';
     document.documentElement.appendChild(closeBtn);
+    
+    // Calibration button for fine-tuning position
+    calibrateBtn = document.createElement('div');
+    calibrateBtn.id = 'st-calibrate-btn';
+    calibrateBtn.innerHTML = ICONS.settings;
+    calibrateBtn.title = 'Fine-tune position (Arrow keys)';
+    calibrateBtn.onclick = toggleCalibrationMode;
+    calibrateBtn.style.display = 'none';
+    document.documentElement.appendChild(calibrateBtn);
+    
+    // Load saved offset
+    loadPositionOffset();
+    
+    // Add keyboard shortcuts for calibration
+    document.addEventListener('keydown', handleCalibrationKeys);
+  }
+  
+  // Load saved position offset
+  function loadPositionOffset() {
+    try {
+      const saved = localStorage.getItem('st-position-offset');
+      if (saved) {
+        positionOffset = JSON.parse(saved);
+        log('Loaded position offset:', positionOffset);
+      }
+    } catch (e) {
+      logError('Error loading position offset:', e);
+    }
+  }
+  
+  // Save position offset
+  function savePositionOffset() {
+    try {
+      localStorage.setItem('st-position-offset', JSON.stringify(positionOffset));
+      log('Saved position offset:', positionOffset);
+    } catch (e) {
+      logError('Error saving position offset:', e);
+    }
+  }
+  
+  // Toggle calibration mode
+  function toggleCalibrationMode() {
+    if (!isOverlayVisible) return;
+    
+    const isCalibrating = calibrateBtn.classList.toggle('calibrating');
+    if (isCalibrating) {
+      showToast('Calibration mode: Use arrow keys to adjust all overlays', 'info');
+      document.body.style.cursor = 'crosshair';
+    } else {
+      showToast('Calibration saved', 'success');
+      document.body.style.cursor = '';
+    }
+  }
+  
+  // Handle calibration keyboard shortcuts
+  function handleCalibrationKeys(e) {
+    if (!isOverlayVisible) return;
+    
+    const step = e.shiftKey ? 5 : 1; // Shift = bigger step
+    let moved = false;
+    
+    switch(e.key) {
+      case 'ArrowUp':
+        positionOffset.y -= step;
+        moved = true;
+        break;
+      case 'ArrowDown':
+        positionOffset.y += step;
+        moved = true;
+        break;
+      case 'ArrowLeft':
+        positionOffset.x -= step;
+        moved = true;
+        break;
+      case 'ArrowRight':
+        positionOffset.x += step;
+        moved = true;
+        break;
+      case 'Escape':
+        if (isOverlayVisible) {
+          clearOverlays();
+        }
+        return;
+      case 'r':
+      case 'R':
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+          // Reset offset
+          positionOffset = { x: 0, y: 0 };
+          moved = true;
+          showToast('Position offset reset', 'info');
+        }
+        break;
+    }
+    
+    if (moved) {
+      e.preventDefault();
+      updateAllOverlayPositions();
+      savePositionOffset();
+      showToast(`Offset: X=${positionOffset.x}, Y=${positionOffset.y}`, 'info');
+    }
+  }
+  
+  // Update all overlay positions with current offset
+  function updateAllOverlayPositions() {
+    currentOverlays.forEach(overlay => {
+      const baseLeft = parseFloat(overlay.dataset.baseLeft);
+      const baseTop = parseFloat(overlay.dataset.baseTop);
+      
+      if (!isNaN(baseLeft) && !isNaN(baseTop)) {
+        overlay.style.left = (baseLeft + positionOffset.x) + 'px';
+        overlay.style.top = (baseTop + positionOffset.y) + 'px';
+      }
+    });
   }
 
   // Main translation function
@@ -373,6 +490,10 @@
       closeBtn.style.display = 'flex';
       closeBtn.style.visibility = 'visible';
     }
+    if (calibrateBtn) {
+      calibrateBtn.style.display = 'flex';
+      calibrateBtn.classList.remove('calibrating');
+    }
     isOverlayVisible = true;
 
     // Get actual viewport dimensions - use clientWidth/Height for accurate content area
@@ -436,14 +557,18 @@
       overlay.dataset.bubbleWidth = bubbleWidth;
       overlay.dataset.bubbleHeight = bubbleHeight;
       overlay.dataset.translation = translation;
-      overlay.dataset.left = left;
-      overlay.dataset.top = top;
+      overlay.dataset.baseLeft = left; // Store base position (without offset)
+      overlay.dataset.baseTop = top;
       overlay.dataset.zoomLevel = zoomLevel;
+
+      // Apply global offset
+      const finalLeft = left + positionOffset.x;
+      const finalTop = top + positionOffset.y;
 
       // Initial styling - posisi harus tepat menimpa bubble asli
       overlay.style.cssText = `
-        left: ${left.toFixed(1)}px;
-        top: ${top.toFixed(1)}px;
+        left: ${finalLeft.toFixed(1)}px;
+        top: ${finalTop.toFixed(1)}px;
         width: ${bubbleWidth.toFixed(1)}px;
         height: ${bubbleHeight.toFixed(1)}px;
         min-width: ${bubbleWidth.toFixed(1)}px;
@@ -508,18 +633,20 @@
 
   /**
    * Adjust overlay size based on actual text content
-   * Tetap menjaga posisi tepat di atas bubble asli
+   * Tetap menjaga posisi tepat di atas bubble asli dengan global offset
    */
   function adjustOverlaySize(overlay, block, index) {
     try {
       const translation = overlay.dataset.translation || '';
       const charCount = translation.length;
       
-      // Get original bubble dimensions and position
+      // Get original bubble dimensions and base position
       const bubbleWidth = parseFloat(overlay.dataset.bubbleWidth);
       const bubbleHeight = parseFloat(overlay.dataset.bubbleHeight);
-      const originalLeft = parseFloat(overlay.dataset.left);
-      const originalTop = parseFloat(overlay.dataset.top);
+      const baseLeft = parseFloat(overlay.dataset.baseLeft);
+      const baseTop = parseFloat(overlay.dataset.baseTop);
+      
+      if (isNaN(baseLeft) || isNaN(baseTop)) return;
       
       // Calculate optimal font size berdasarkan content
       let fontSize;
@@ -535,6 +662,66 @@
       } else {
         fontSize = Math.min(8, bubbleHeight * 0.22);
       }
+      
+      // Pastikan minimum readability
+      fontSize = Math.max(7.5, fontSize);
+      
+      // Apply font size
+      overlay.style.fontSize = fontSize + 'px';
+      
+      // Calculate text fitting
+      const avgCharWidth = fontSize * 0.55;
+      const padding = 8;
+      const availableWidth = bubbleWidth - (padding * 2);
+      const charsPerLine = Math.floor(availableWidth / avgCharWidth);
+      const linesNeeded = Math.ceil(charCount / Math.max(charsPerLine, 1));
+      const lineHeight = fontSize * 1.25;
+      const textHeight = linesNeeded * lineHeight;
+      
+      // Default: gunakan ukuran bubble asli
+      let finalWidth = bubbleWidth;
+      let finalHeight = bubbleHeight;
+      let adjustedLeft = baseLeft;
+      let adjustedTop = baseTop;
+      
+      // Jika teks terlalu panjang, expand secara proportional
+      if (textHeight > bubbleHeight * 0.85) {
+        // Hitung berapa kali lipat height yang dibutuhkan
+        const heightRatio = textHeight / (bubbleHeight * 0.85);
+        finalHeight = Math.min(bubbleHeight * Math.min(heightRatio * 1.1, 1.4), bubbleHeight * 1.3);
+        
+        // Center vertical expansion
+        const heightDiff = finalHeight - bubbleHeight;
+        adjustedTop = baseTop - (heightDiff / 2);
+      }
+      
+      // Jika teks sangat panjang horizontal, expand width
+      if (charCount > charsPerLine * 2) {
+        finalWidth = Math.min(bubbleWidth * 1.2, bubbleWidth + 50);
+        const widthDiff = finalWidth - bubbleWidth;
+        adjustedLeft = baseLeft - (widthDiff / 2);
+      }
+      
+      // Apply global offset untuk fine-tuning
+      const finalLeft = adjustedLeft + positionOffset.x;
+      const finalTop = adjustedTop + positionOffset.y;
+      
+      // Apply final dimensions and position
+      overlay.style.width = finalWidth.toFixed(1) + 'px';
+      overlay.style.height = finalHeight.toFixed(1) + 'px';
+      overlay.style.left = finalLeft.toFixed(1) + 'px';
+      overlay.style.top = finalTop.toFixed(1) + 'px';
+      
+      // Border radius proportional
+      const borderRadius = Math.min(10, Math.min(finalWidth, finalHeight) * 0.15);
+      overlay.style.borderRadius = borderRadius + 'px';
+      
+      log(`Adjusted bubble ${index}: pos=(${finalLeft.toFixed(0)},${finalTop.toFixed(0)}) size=${finalWidth.toFixed(0)}x${finalHeight.toFixed(0)} font=${fontSize.toFixed(1)}px`);
+      
+    } catch (e) {
+      logError('Error adjusting overlay:', e);
+    }
+  }
       
       // Pastikan minimum readability
       fontSize = Math.max(7.5, fontSize);
@@ -643,6 +830,11 @@
     overlayContainer.innerHTML = '';
     overlayContainer.style.display = 'none';
     if (closeBtn) closeBtn.style.display = 'none';
+    if (calibrateBtn) {
+      calibrateBtn.style.display = 'none';
+      calibrateBtn.classList.remove('calibrating');
+    }
+    document.body.style.cursor = '';
     isOverlayVisible = false;
     currentOverlays = [];
 
