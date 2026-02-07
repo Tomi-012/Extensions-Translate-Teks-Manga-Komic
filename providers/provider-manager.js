@@ -1,5 +1,4 @@
-// Provider Manager - Simplified and Reliable
-// Uses tested working models for each provider
+// Provider Manager - Uses ALL available models from each provider
 
 import * as glmCn from './glm-cn.js';
 import * as glmGlobal from './glm-global.js';
@@ -9,7 +8,6 @@ import * as openrouter from './openrouter.js';
 import * as huggingface from './huggingface.js';
 import { PROVIDERS } from '../utils/constants.js';
 
-// Map provider IDs to modules
 const providerModules = {
     'glm-cn': glmCn,
     'glm-global': glmGlobal,
@@ -19,63 +17,92 @@ const providerModules = {
     'huggingface': huggingface
 };
 
-// PROVEN WORKING MODELS for each provider
-// These models are tested and known to work
-const WORKING_MODELS = {
-    'openrouter': {
-        text: 'google/gemini-2.0-flash-exp:free',
-        vision: 'google/gemini-2.0-flash-exp:free'
-    },
-    'groq': {
-        text: 'llama-3.3-70b-versatile',
-        vision: 'llama-3.2-90b-vision-preview'
-    },
-    'glm-global': {
-        text: 'GLM-4-Flash',
-        vision: 'glm-4v'
-    },
-    'glm-cn': {
-        text: 'GLM-4-Flash',
-        vision: 'glm-4v'
-    },
-    'sambanova': {
-        text: 'Meta-Llama-3.1-405B-Instruct',
-        vision: 'Llama-3.2-11B-Vision-Instruct'
-    },
-    'huggingface': {
-        text: 'google/gemma-2-2b-it',
-        vision: null // HuggingFace doesn't support vision
+// Model cache
+const modelCache = new Map();
+const CACHE_DURATION = 10 * 60 * 1000; // 10 minutes
+
+/**
+ * Get ALL available models from provider API
+ */
+export async function getAllModels(providerId, apiKey) {
+    const cacheKey = `${providerId}_all_models`;
+    const cached = modelCache.get(cacheKey);
+    
+    if (cached && (Date.now() - cached.timestamp) < CACHE_DURATION) {
+        console.log(`[ProviderManager] Using cached models for ${providerId}: ${cached.models.length} models`);
+        return cached.models;
     }
-};
 
-/**
- * Get working model for provider
- * @param {string} providerId - Provider ID
- * @param {string} type - 'text' or 'vision'
- * @returns {string|null} Working model ID
- */
-function getWorkingModel(providerId, type = 'text') {
-    return WORKING_MODELS[providerId]?.[type] || null;
+    const providerModule = providerModules[providerId];
+    if (!providerModule || !providerModule.fetchModels) {
+        return [];
+    }
+
+    try {
+        const models = await providerModule.fetchModels(apiKey);
+        if (models && models.length > 0) {
+            console.log(`[ProviderManager] Fetched ${models.length} models from ${providerId}`);
+            modelCache.set(cacheKey, { models, timestamp: Date.now() });
+            return models;
+        }
+    } catch (error) {
+        console.warn(`[ProviderManager] Failed to fetch models for ${providerId}:`, error.message);
+    }
+    
+    return [];
 }
 
 /**
- * Check if provider supports vision
- * @param {string} providerId - Provider ID
- * @returns {boolean}
+ * Select ANY available model (no filtering - use what API provides)
  */
-export function supportsVision(providerId) {
-    return WORKING_MODELS[providerId]?.vision !== null;
+function selectAnyModel(models, type = 'text') {
+    if (!models || models.length === 0) return null;
+    
+    // For vision, prefer models with vision capability
+    if (type === 'vision') {
+        const visionKeywords = ['vision', 'vl', 'multimodal', 'gemini', 'claude-3', 'gpt-4o', 'llava', 'qwen-vl', 'glm-4v', '4v'];
+        
+        const visionModels = models.filter(model => {
+            const id = (model.id || model.model || '').toLowerCase();
+            return visionKeywords.some(kw => id.includes(kw.toLowerCase()));
+        });
+        
+        if (visionModels.length > 0) {
+            const selected = visionModels[0].id || visionModels[0].model;
+            console.log(`[ProviderManager] Selected vision model: ${selected}`);
+            return selected;
+        }
+    }
+    
+    // Return first available model
+    const selected = models[0].id || models[0].model;
+    console.log(`[ProviderManager] Selected model: ${selected}`);
+    return selected;
 }
 
 /**
- * Translate text using the specified provider
- * @param {string} providerId - Provider ID
- * @param {string} text - Text to translate
- * @param {string} targetLang - Target language code
- * @param {string} modelId - Model ID (or 'auto')
- * @param {string} apiKey - API key
- * @param {string} sourceLang - Source language code
- * @returns {Promise<string>} Translated text
+ * Check if provider has any models
+ */
+export function hasModels(providerId, models) {
+    return models && models.length > 0;
+}
+
+/**
+ * Check if provider supports vision with available models
+ */
+export function supportsVision(providerId, models) {
+    if (!models || models.length === 0) return false;
+    
+    const visionKeywords = ['vision', 'vl', 'multimodal', 'gemini', 'claude-3', 'gpt-4o', 'llava', 'qwen-vl', 'glm-4v', '4v'];
+    
+    return models.some(model => {
+        const id = (model.id || model.model || '').toLowerCase();
+        return visionKeywords.some(kw => id.includes(kw.toLowerCase()));
+    });
+}
+
+/**
+ * Translate text
  */
 export async function translate(providerId, text, targetLang, modelId, apiKey, sourceLang = 'auto') {
     const providerModule = providerModules[providerId];
@@ -89,14 +116,18 @@ export async function translate(providerId, text, targetLang, modelId, apiKey, s
     }
 
     try {
-        // Use specified model or default working model
-        const effectiveModelId = (modelId && modelId !== 'auto') ? modelId : getWorkingModel(providerId, 'text');
+        let effectiveModelId = modelId;
         
-        if (!effectiveModelId) {
-            throw new Error(`No working model available for ${providerId}`);
+        // If auto, fetch and use any available model
+        if (!modelId || modelId === 'auto') {
+            const models = await getAllModels(providerId, apiKey);
+            effectiveModelId = selectAnyModel(models, 'text');
+            
+            if (!effectiveModelId) {
+                throw new Error(`No models available for ${providerId}. Check your API key.`);
+            }
         }
 
-        console.log(`[ProviderManager] Using model for ${providerId}: ${effectiveModelId}`);
         return await providerModule.translate(text, targetLang, effectiveModelId, apiKey, sourceLang);
     } catch (e) {
         console.error(`[ProviderManager] Translation error for ${providerId}:`, e);
@@ -105,13 +136,7 @@ export async function translate(providerId, text, targetLang, modelId, apiKey, s
 }
 
 /**
- * Perform Vision/OCR task using the specified provider
- * @param {string} providerId - Provider ID
- * @param {string} imageBase64 - Base64 image string
- * @param {string} prompt - Prompt for the vision model
- * @param {string} apiKey - API key
- * @param {string} modelId - Model ID (or 'auto')
- * @returns {Promise<string>} Model response
+ * Perform Vision/OCR
  */
 export async function vision(providerId, imageBase64, prompt, apiKey, modelId = 'auto') {
     const providerModule = providerModules[providerId];
@@ -124,45 +149,49 @@ export async function vision(providerId, imageBase64, prompt, apiKey, modelId = 
         throw new Error(`Provider ${providerId} does not support vision/OCR`);
     }
 
-    if (!supportsVision(providerId)) {
-        throw new Error(`Provider ${providerId} does not support image translation. Please use OpenRouter or Groq.`);
-    }
-
     if (!apiKey) {
         throw new Error(`API key is required for ${providerId}`);
     }
 
     try {
-        // Use specified model or default working model
-        const effectiveModelId = (modelId && modelId !== 'auto') ? modelId : getWorkingModel(providerId, 'vision');
+        let effectiveModelId = modelId;
         
-        if (!effectiveModelId) {
-            throw new Error(`No vision model available for ${providerId}`);
+        // If auto, fetch and use any available vision model
+        if (!modelId || modelId === 'auto') {
+            const models = await getAllModels(providerId, apiKey);
+            
+            if (!supportsVision(providerId, models)) {
+                const modelList = models.slice(0, 5).map(m => m.id || m.model).join(', ');
+                throw new Error(`${providerId} tidak memiliki model vision. Model tersedia: ${modelList}. Gunakan OpenRouter untuk vision.`);
+            }
+            
+            effectiveModelId = selectAnyModel(models, 'vision');
+            
+            if (!effectiveModelId) {
+                throw new Error(`No vision models available for ${providerId}`);
+            }
         }
 
-        console.log(`[ProviderManager] Using vision model for ${providerId}: ${effectiveModelId}`);
         return await providerModule.vision(imageBase64, prompt, apiKey, effectiveModelId);
     } catch (e) {
         console.error(`[ProviderManager] Vision error for ${providerId}:`, e);
         
-        // Provide helpful error messages
         if (e.message.includes('model') || e.message.includes('not found')) {
-            throw new Error(`${providerId}: Vision model not available. Please try OpenRouter (most reliable) or check your API key permissions.`);
+            throw new Error(`${providerId}: Model tidak tersedia. Coba provider lain (OpenRouter direkomendasikan).`);
         }
         if (e.message.includes('401') || e.message.includes('unauthorized')) {
-            throw new Error(`${providerId}: Invalid API key. Please check your API key.`);
+            throw new Error(`${providerId}: API key tidak valid.`);
         }
         if (e.message.includes('429') || e.message.includes('rate limit')) {
-            throw new Error(`${providerId}: Rate limit exceeded. Please wait a moment and try again.`);
+            throw new Error(`${providerId}: Rate limit. Tunggu sebentar dan coba lagi.`);
         }
         
-        throw new Error(`Vision failed: ${e.message}`);
+        throw e;
     }
 }
 
 /**
  * Get all providers
- * @returns {Object} Providers object
  */
 export function getAllProviders() {
     return PROVIDERS;
@@ -170,18 +199,13 @@ export function getAllProviders() {
 
 /**
  * Get provider info
- * @param {string} providerId - Provider ID
- * @returns {Object|null} Provider info
  */
 export function getProviderInfo(providerId) {
     return Object.values(PROVIDERS).find(p => p.id === providerId) || null;
 }
 
 /**
- * Validate API key for a provider
- * @param {string} providerId - Provider ID
- * @param {string} apiKey - API key
- * @returns {Promise<boolean>} True if valid
+ * Validate API key
  */
 export async function validateApiKey(providerId, apiKey) {
     const providerModule = providerModules[providerId];
@@ -199,23 +223,8 @@ export async function validateApiKey(providerId, apiKey) {
 }
 
 /**
- * Get available models (simplified - returns working models)
- * @param {string} providerId - Provider ID
- * @param {string} apiKey - API key
- * @returns {Promise<Array>} Array of model objects
+ * Clear model cache
  */
-export async function getAvailableModels(providerId, apiKey) {
-    // Return working models as fallback
-    const models = [];
-    const textModel = getWorkingModel(providerId, 'text');
-    const visionModel = getWorkingModel(providerId, 'vision');
-    
-    if (textModel) {
-        models.push({ id: textModel, type: 'text' });
-    }
-    if (visionModel && visionModel !== textModel) {
-        models.push({ id: visionModel, type: 'vision' });
-    }
-    
-    return models;
+export function clearModelCache() {
+    modelCache.clear();
 }

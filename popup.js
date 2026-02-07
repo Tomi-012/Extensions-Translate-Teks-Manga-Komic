@@ -138,7 +138,6 @@ function updateProviderInfo(providerId) {
 async function checkAvailableModels() {
   const providerId = providerSelect.value;
   const apiKey = apiKeys[providerId];
-  const provider = PROVIDERS[Object.keys(PROVIDERS).find(k => PROVIDERS[k].id === providerId)];
   
   if (!modelStatusDiv) return;
   
@@ -148,48 +147,40 @@ async function checkAvailableModels() {
     return;
   }
   
-  modelStatusDiv.textContent = '🔄 Checking available models...';
+  modelStatusDiv.textContent = '🔄 Fetching all available models...';
   modelStatusDiv.className = 'model-status loading';
   
   try {
-    const models = await providerManager.getAvailableModels(providerId, apiKey);
-    
-    // Get fallback info
-    let fallbackText = '';
-    if (provider && !provider.supportsVision && providerId === 'huggingface') {
-      fallbackText = ' (Text only)';
-    }
+    // Get ALL models from provider API
+    const models = await providerManager.getAllModels(providerId, apiKey);
     
     if (models && models.length > 0) {
-      // Count vision models
-      const visionModels = models.filter(m => {
-        const id = (m.id || m.model || '').toLowerCase();
-        return id.includes('vision') || id.includes('gemini') || id.includes('gpt-4o') || 
-               id.includes('claude-3') || id.includes('glm-4v') || id.includes('vl');
-      });
+      // Check for vision capability
+      const hasVision = providerManager.supportsVision(providerId, models);
       
-      modelStatusDiv.innerHTML = `✅ <strong>${models.length}</strong> models found${fallbackText}`;
+      // Show total count
+      let html = `✅ <strong>${models.length}</strong> models available`;
+      
+      if (hasVision) {
+        html += ` <small>(dengan vision)</small>`;
+      } else {
+        html += ` <small>(text only)</small>`;
+      }
+      
+      modelStatusDiv.innerHTML = html;
       modelStatusDiv.className = 'model-status success';
       
-      // Show vision models info
-      if (visionModels.length > 0) {
-        const examples = visionModels.slice(0, 2).map(m => {
-          const id = m.id || m.model;
-          return id.split('/').pop();
-        }).join(', ');
-        modelStatusDiv.innerHTML += `<br><small>Vision models: ${examples}${visionModels.length > 2 ? '...' : ''}</small>`;
-      } else if (provider && provider.supportsVision) {
-        modelStatusDiv.innerHTML += `<br><small>Will use fallback vision model</small>`;
-      }
+      // Show first few models as examples
+      const examples = models.slice(0, 3).map(m => {
+        const id = m.id || m.model;
+        // Shorten model name
+        return id.split('/').pop();
+      }).join(', ');
+      
+      modelStatusDiv.innerHTML += `<br><small>Contoh: ${examples}${models.length > 3 ? '...' : ''}</small>`;
     } else {
-      // No models fetched, will use fallback
-      if (provider && !provider.supportsVision) {
-        modelStatusDiv.innerHTML = `⚠️ ${provider.name} doesn't support image translation${fallbackText}`;
-        modelStatusDiv.className = 'model-status warning';
-      } else {
-        modelStatusDiv.innerHTML = `ℹ️ Will use default models (auto-selected)`;
-        modelStatusDiv.className = 'model-status info';
-      }
+      modelStatusDiv.innerHTML = `⚠️ Tidak bisa fetch models. API key mungkin tidak valid.`;
+      modelStatusDiv.className = 'model-status error';
     }
   } catch (error) {
     modelStatusDiv.textContent = '⚠️ ' + error.message;
