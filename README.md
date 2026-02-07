@@ -1,8 +1,8 @@
-# Screen Translator Pro - Manga/Comic Translator v4.0
+# Screen Translator Pro - Manga/Comic Translator v2.1
 
 AI-powered manga and comic translator using Vision OCR with **Dynamic Auto Model Selection**.
 
-## What's New in v4.0
+## What's New in v2.1
 
 ### Auto Model Selection
 - **No more hardcoded models!** Extension automatically fetches and selects the best available model from your API provider
