@@ -182,9 +182,9 @@
           data: { screenshot: screenshot.data, targetLang, provider }
         });
 
-        if (ocrResult?.success && ocrResult.data && Array.isArray(ocrResult.data) && ocrResult.data.length > 0) {
-          showOverlays(ocrResult.data);
-          showToast(`✅ Translated ${ocrResult.data.length} bubbles`, 'success');
+        if (ocrResult?.success && ocrResult.data?.textBlocks && Array.isArray(ocrResult.data.textBlocks) && ocrResult.data.textBlocks.length > 0) {
+          showOverlays(ocrResult.data.textBlocks, ocrResult.data.viewport);
+          showToast(`✅ Translated ${ocrResult.data.textBlocks.length} bubbles`, 'success');
         } else {
           if (ocrResult?.error) {
             showToast(`Error: ${ocrResult.error}`, 'error');
@@ -257,7 +257,7 @@
     }
   }
 
-  function showOverlays(textBlocks) {
+  function showOverlays(textBlocks, screenshotViewport) {
     if (!textBlocks || textBlocks.length === 0) return;
 
     overlayContainer.innerHTML = '';
@@ -269,9 +269,12 @@
     }
     isOverlayVisible = true;
 
-    // Get viewport dimensions
+    // Use current viewport dimensions
+    // The screenshot and overlay happen at the same time, so dimensions should match
     const vw = window.innerWidth;
     const vh = window.innerHeight;
+    
+    log(`Creating ${textBlocks.length} overlays on viewport ${vw}x${vh}`);
 
     textBlocks.forEach((block, i) => {
       const overlay = createOverlay(block, i, vw, vh);
@@ -287,11 +290,12 @@
       const overlay = document.createElement('div');
       overlay.className = 'st-text-box';
       
-      // Convert percentage to pixels with precision
+      // Convert percentage coordinates to pixels
+      // AI returns x,y as percentage (0-100) from top-left corner
       const left = (block.x / 100) * vw;
       const top = (block.y / 100) * vh;
-      const width = Math.max((block.width / 100) * vw, 30);
-      const height = Math.max((block.height / 100) * vh, 20);
+      const width = Math.max((block.width / 100) * vw, 20);
+      const height = Math.max((block.height / 100) * vh, 15);
 
       const translation = String(block.translation || '');
       const charCount = translation.length;

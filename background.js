@@ -56,10 +56,28 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
 async function captureScreen() {
     log('Capturing screen...');
     try {
-        // Capture viewport at high quality for accurate positioning
+        // Get current tab info
+        const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        
+        // Capture screenshot
         const screenshot = await chrome.tabs.captureVisibleTab(null, { format: 'png' });
-        log('Screenshot captured successfully');
-        return screenshot;
+        
+        // Get viewport dimensions by executing script in the tab
+        const [{ result: viewportInfo }] = await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            func: () => ({
+                width: window.innerWidth,
+                height: window.innerHeight,
+                devicePixelRatio: window.devicePixelRatio || 1
+            })
+        });
+        
+        log('Screenshot captured. Viewport:', viewportInfo.width, 'x', viewportInfo.height, 'DPR:', viewportInfo.devicePixelRatio);
+        
+        return {
+            image: screenshot,
+            viewport: viewportInfo
+        };
     } catch (e) {
         logError('Capture failed:', e);
         throw new Error('Gagal capture screen. Reload halaman ini.');
@@ -68,7 +86,7 @@ async function captureScreen() {
 
 async function processTranslation(data) {
     const { screenshot, targetLang, provider } = data;
-    if (!screenshot) throw new Error('No screenshot');
+    if (!screenshot || !screenshot.image) throw new Error('No screenshot');
 
     const apiKey = await getApiKey(provider);
     if (!apiKey) throw new Error(`API Key untuk ${provider} kosong. Cek pengaturan.`);
@@ -83,10 +101,16 @@ async function processTranslation(data) {
 
     try {
         // Delegate to Unified Provider Manager with auto model selection
-        const rawContent = await providerManager.vision(provider, screenshot, sysPrompt, apiKey, 'auto');
+        const rawContent = await providerManager.vision(provider, screenshot.image, sysPrompt, apiKey, 'auto');
 
         // Parse Result with improved error handling
-        return parseMangaOutput(rawContent);
+        const textBlocks = parseMangaOutput(rawContent);
+        
+        // Return both text blocks and viewport info for accurate positioning
+        return {
+            textBlocks: textBlocks,
+            viewport: screenshot.viewport
+        };
 
     } catch (e) {
         logError('API Call Failed:', e);
@@ -98,30 +122,27 @@ async function processTranslation(data) {
  * Generate optimized prompt for manga/comic text detection and translation
  */
 function generateMangaPrompt(targetLang) {
-    return `Analyze this manga/comic image and return text bubble positions as JSON array.
+    return `You are analyzing a manga/comic page screenshot. Detect ALL text bubbles and return their positions as JSON.
 
-CRITICAL INSTRUCTIONS FOR ACCURATE POSITIONING:
-1. x = percentage from LEFT edge of image to LEFT edge of bubble (0-100)
-2. y = percentage from TOP edge of image to TOP edge of bubble (0-100)
-3. width = full width of the bubble from left edge to right edge (0-100)
-4. height = full height of the bubble from top edge to bottom edge (0-100)
-5. Measure from the OUTERMOST edges of each white/colored bubble
-6. x,y coordinates represent the TOP-LEFT corner of each bubble
+MEASUREMENT INSTRUCTIONS:
+The image shows a webpage with manga/comic content. You need to measure each text bubble's position relative to the VISIBLE AREA of the screenshot.
 
-OUTPUT FORMAT - Return ONLY this JSON structure:
-[{"x":25,"y":35,"width":20,"height":12,"original":"text","translation":"${targetLang} text"}]
+For each text bubble:
+1. x = distance from LEFT edge of VISIBLE AREA to LEFT edge of bubble (percentage 0-100)
+2. y = distance from TOP edge of VISIBLE AREA to TOP edge of bubble (percentage 0-100)
+3. width = total width of bubble (percentage 0-100)
+4. height = total height of bubble (percentage 0-100)
 
-Examples:
-- Small bubble: {"x":20,"y":30,"width":12,"height":8,"original":"Hi!","translation":"Halo!"}
-- Wide bubble: {"x":25,"y":50,"width":35,"height":10,"original":"Long text","translation":"Teks panjang"}
-- Tall bubble: {"x":15,"y":40,"width":14,"height":25,"original":"Vertical","translation":"Vertikal"}
+ACCURACY IS CRITICAL:
+- Look for speech bubbles, narration boxes, thought bubbles
+- Measure the white/colored area containing text
+- Include ALL visible bubbles, even small ones
+- Be PRECISE - overlay will be placed exactly at these coordinates
 
-REMEMBER:
-- Measure accurately from image edges
-- x,y = top-left corner of bubble
-- width,height = complete bubble size
-- Include ALL text bubbles visible
-- Return ONLY valid JSON array, no other text`;
+OUTPUT FORMAT (JSON array only):
+[{"x":25.5,"y":35.2,"width":18.0,"height":10.5,"original":"Hello","translation":"${targetLang}"}]
+
+Return ONLY the JSON array.`;
 }
 
 /**
