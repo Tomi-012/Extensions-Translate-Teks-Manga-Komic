@@ -375,16 +375,18 @@
     }
     isOverlayVisible = true;
 
-    // Get actual viewport dimensions
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-
-    log(`Displaying ${textBlocks.length} overlays on ${vw}x${vh} viewport`);
+    // Get actual viewport dimensions - use clientWidth/Height for accurate content area
+    const vw = document.documentElement.clientWidth || window.innerWidth;
+    const vh = document.documentElement.clientHeight || window.innerHeight;
+    
+    // Account for page zoom level if any
+    const zoomLevel = window.devicePixelRatio || 1;
+    log(`Viewport: ${vw}x${vh}, Zoom: ${zoomLevel}`);
 
     // Create overlays with slight delay to allow measurement
     textBlocks.forEach((block, i) => {
       setTimeout(() => {
-        const overlay = createMangaOverlay(block, i, vw, vh);
+        const overlay = createMangaOverlay(block, i, vw, vh, zoomLevel);
         if (overlay) {
           overlayContainer.appendChild(overlay);
           currentOverlays.push(overlay);
@@ -401,7 +403,7 @@
   /**
    * Create a manga/comic overlay with ACCURATE positioning
    */
-  function createMangaOverlay(block, index, vw, vh) {
+  function createMangaOverlay(block, index, vw, vh, zoomLevel = 1) {
     try {
       const overlay = document.createElement('div');
       overlay.className = 'st-text-box st-manga-text';
@@ -409,10 +411,19 @@
 
       // Calculate pixel positions from percentages with precision
       // Koordinat x,y dari AI adalah posisi kiri-atas bubble dalam persentase
+      // Sesuaikan dengan zoom level untuk akurasi maksimal
       let left = (block.x / 100) * vw;
       let top = (block.y / 100) * vh;
       let bubbleWidth = (block.width / 100) * vw;
       let bubbleHeight = (block.height / 100) * vh;
+      
+      // Adjust for zoom level if needed
+      if (zoomLevel !== 1) {
+        left = left / zoomLevel;
+        top = top / zoomLevel;
+        bubbleWidth = bubbleWidth / zoomLevel;
+        bubbleHeight = bubbleHeight / zoomLevel;
+      }
 
       // Pastikan minimum size yang wajar
       bubbleWidth = Math.max(bubbleWidth, 25);
@@ -427,6 +438,7 @@
       overlay.dataset.translation = translation;
       overlay.dataset.left = left;
       overlay.dataset.top = top;
+      overlay.dataset.zoomLevel = zoomLevel;
 
       // Initial styling - posisi harus tepat menimpa bubble asli
       overlay.style.cssText = `

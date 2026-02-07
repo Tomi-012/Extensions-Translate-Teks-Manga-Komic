@@ -101,42 +101,41 @@ function generateMangaPrompt(targetLang) {
     return `You are an expert manga and comic translator. Analyze the image and return ONLY a JSON array.
 
 STRICT REQUIREMENTS:
-1. Output MUST be valid JSON array ONLY
-2. NO text before or after the JSON
-3. NO markdown formatting
-4. NO explanations
+1. Output MUST be valid JSON array ONLY - no extra text
+2. NO markdown, NO explanations, NO comments
 
-TASK:
-- Detect all text bubbles/containers in the image
-- Identify the EXACT boundaries of each text bubble (outer edges)
-- Extract text from each bubble
-- Translate to ${targetLang}
-- Return coordinates as percentages
+CRITICAL TASK - PRECISE POSITIONING:
+Detect ALL text bubbles and return their EXACT coordinates.
 
-CRITICAL - ACCURATE POSITIONING:
-- x = left edge of bubble (percentage from left of image)
-- y = top edge of bubble (percentage from top of image)
-- width = full width of bubble (percentage of image width)
-- height = full height of bubble (percentage of image height)
-- Measure from the OUTERMOST edge of each bubble
-- Be PRECISE - these coordinates will place overlay directly on the bubble
+COORDINATE SYSTEM (percentages 0-100):
+- x = distance from LEFT edge of image to LEFT edge of bubble
+- y = distance from TOP edge of image to TOP edge of bubble  
+- width = full width of bubble
+- height = full height of bubble
+
+MEASUREMENT RULES:
+- Use the OUTERMOST edges of each bubble/container
+- Measure the complete white/colored area including borders
+- x,y = top-left corner of the bubble
+- width,height = total size from edge to edge
+- Be PRECISE - coordinates must place overlay exactly on the text
 
 JSON FORMAT:
 [
-  {"x": number, "y": number, "width": number, "height": number, "original": "text", "translation": "translated"}
+  {"x": 25.5, "y": 35.2, "width": 15.0, "height": 10.5, "original": "Hello!", "translation": "Halo!"}
 ]
 
 EXAMPLES:
-Small bubble: {"x": 25.0, "y": 35.0, "width": 12.0, "height": 9.0, "original": "Hi!", "translation": "Halo!"}
-Medium bubble: {"x": 40.0, "y": 50.0, "width": 22.0, "height": 14.0, "original": "Hello!", "translation": "Halo!"}
-Wide bubble: {"x": 30.0, "y": 60.0, "width": 38.0, "height": 12.0, "original": "Long text here", "translation": "Teks panjang di sini"}
-Tall bubble: {"x": 15.0, "y": 45.0, "width": 14.0, "height": 28.0, "original": "Vertical text", "translation": "Teks vertikal"}
+Small bubble (1-2 words): {"x": 20.0, "y": 30.0, "width": 12.0, "height": 8.0, ...}
+Medium bubble (sentence): {"x": 35.0, "y": 45.0, "width": 25.0, "height": 12.0, ...}
+Wide bubble (horizontal): {"x": 25.0, "y": 60.0, "width": 40.0, "height": 10.0, ...}
+Tall bubble (vertical): {"x": 10.0, "y": 40.0, "width": 15.0, "height": 30.0, ...}
 
 REMEMBER:
-- x, y: top-left corner position in percentage (0-100)
-- width, height: full bubble size in percentage (0-100)
-- Measure the COMPLETE bubble boundaries accurately
-- Return ONLY the JSON array, nothing else`;
+- Measure ACCURATELY from image edges
+- x,y = top-left corner (not center)
+- width,height = full bubble dimensions
+- Return valid JSON array ONLY`;
 }
 
 /**
