@@ -98,25 +98,30 @@ async function processTranslation(data) {
  * Generate optimized prompt for manga/comic text detection and translation
  */
 function generateMangaPrompt(targetLang) {
-    return `Return ONLY a JSON array. No other text.
+    return `Analyze this manga/comic image and return text bubble positions as JSON array.
 
-Task: Detect text bubbles in manga/comic image and translate to ${targetLang}.
+CRITICAL INSTRUCTIONS FOR ACCURATE POSITIONING:
+1. x = percentage from LEFT edge of image to LEFT edge of bubble (0-100)
+2. y = percentage from TOP edge of image to TOP edge of bubble (0-100)
+3. width = full width of the bubble from left edge to right edge (0-100)
+4. height = full height of the bubble from top edge to bottom edge (0-100)
+5. Measure from the OUTERMOST edges of each white/colored bubble
+6. x,y coordinates represent the TOP-LEFT corner of each bubble
 
-JSON format:
-[{"x":0,"y":0,"width":0,"height":0,"original":"","translation":""}]
+OUTPUT FORMAT - Return ONLY this JSON structure:
+[{"x":25,"y":35,"width":20,"height":12,"original":"text","translation":"${targetLang} text"}]
 
-Fields:
-- x: left position % (0-100)
-- y: top position % (0-100)  
-- width: bubble width % (0-100)
-- height: bubble height % (0-100)
-- original: original text
-- translation: translated text
+Examples:
+- Small bubble: {"x":20,"y":30,"width":12,"height":8,"original":"Hi!","translation":"Halo!"}
+- Wide bubble: {"x":25,"y":50,"width":35,"height":10,"original":"Long text","translation":"Teks panjang"}
+- Tall bubble: {"x":15,"y":40,"width":14,"height":25,"original":"Vertical","translation":"Vertikal"}
 
-Example:
-[{"x":20,"y":30,"width":15,"height":10,"original":"Hello","translation":"Halo"}]
-
-Return ONLY the JSON array.`;
+REMEMBER:
+- Measure accurately from image edges
+- x,y = top-left corner of bubble
+- width,height = complete bubble size
+- Include ALL text bubbles visible
+- Return ONLY valid JSON array, no other text`;
 }
 
 /**
