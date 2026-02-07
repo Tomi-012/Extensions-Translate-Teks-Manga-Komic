@@ -1,26 +1,46 @@
-// GLM China Provider (Zhipu AI China) - with Fallback Models
-// API Endpoint: https://open.bigmodel.cn/api/paas/v4
+// GLM China Provider (Zhipu AI China) - Complete Model List
+// API: https://open.bigmodel.cn/api/paas/v4
+// Docs: https://docs.bigmodel.cn/cn/guide/start/model-overview
 
 import { TRANSLATION_PROMPT } from '../utils/constants.js';
 
 const API_ENDPOINT = 'https://open.bigmodel.cn/api/paas/v4/chat/completions';
 const MODELS_ENDPOINT = 'https://open.bigmodel.cn/api/paas/v4/models';
 
-// Fallback models for GLM China
-const FALLBACK_TEXT_MODEL = 'GLM-4-Flash';
-const FALLBACK_VISION_MODEL = 'glm-4v';
+// ALL GLM China Models (from documentation)
+const ALL_MODELS = [
+    // Flagship Text Models
+    { id: 'glm-4.7', name: 'GLM-4.7', type: 'text', context: '200k' },
+    { id: 'glm-4.6', name: 'GLM-4.6', type: 'text', context: '200k' },
+    { id: 'glm-4.5-air', name: 'GLM-4.5 Air', type: 'text', context: '128k' },
+    { id: 'glm-4.5-airx', name: 'GLM-4.5 AirX', type: 'text', context: '128k' },
+    
+    // Vision Models
+    { id: 'glm-4.6v', name: 'GLM-4.6V', type: 'vision', vision: true, context: '128k' },
+    { id: 'glm-ocr', name: 'GLM-OCR', type: 'vision', vision: true },
+    { id: 'glm-4.1v-thinking-flashx', name: 'GLM-4.1V Thinking FlashX', type: 'vision', vision: true, context: '64k' },
+    { id: 'glm-4.6v-flash', name: 'GLM-4.6V Flash', type: 'vision', vision: true, context: '128k' },
+    { id: 'glm-4.1v-thinking-flash', name: 'GLM-4.1V Thinking Flash', type: 'vision', vision: true, context: '64k' },
+    { id: 'glm-4v-flash', name: 'GLM-4V Flash', type: 'vision', vision: true, context: '16k' },
+    { id: 'autoglm-phone', name: 'AutoGLM Phone', type: 'vision', vision: true, context: '20k' },
+    
+    // Free Models
+    { id: 'glm-4.7-flash', name: 'GLM-4.7 Flash (Free)', type: 'text', context: '200k' },
+    { id: 'glm-4.5-flash', name: 'GLM-4.5 Flash (Free)', type: 'text', context: '128k' },
+    { id: 'glm-4-flash-250414', name: 'GLM-4 Flash (Free)', type: 'text', context: '128k' },
+    
+    // Long Context
+    { id: 'glm-4-long', name: 'GLM-4 Long', type: 'text', context: '1M' },
+    { id: 'glm-4.7-flashx-250414', name: 'GLM-4.7 FlashX', type: 'text', context: '128k' },
+    
+    // Other Models
+    { id: 'charglm-4', name: 'CharGLM-4', type: 'text', context: '8k' },
+    { id: 'codegeex-4', name: 'CodeGeeX-4', type: 'text', context: '128k' },
+];
 
-/**
- * Fetch all available models from GLM China
- * @param {string} apiKey - API key
- * @returns {Promise<Array>} Array of model objects
- */
 export async function fetchModels(apiKey) {
-    if (!apiKey) {
-        console.warn('[GLM-CN] No API key provided');
-        return [];
-    }
-
+    if (!apiKey) return ALL_MODELS;
+    
     try {
         const response = await fetch(MODELS_ENDPOINT, {
             headers: { 
@@ -30,28 +50,35 @@ export async function fetchModels(apiKey) {
         });
 
         if (!response.ok) {
-            console.warn(`[GLM-CN] Models endpoint not available: HTTP ${response.status}`);
-            return [];
+            console.warn(`[GLM-CN] Using static model list`);
+            return ALL_MODELS;
         }
 
         const data = await response.json();
-        const models = data.data || [];
+        const apiModels = data.data || [];
         
-        console.log(`[GLM-CN] Fetched ${models.length} models`);
-        return models;
+        const merged = apiModels.map(m => {
+            const existing = ALL_MODELS.find(em => em.id === (m.id || m.model));
+            return {
+                id: m.id || m.model,
+                name: existing?.name || (m.id || m.model),
+                type: existing?.type || 'text',
+                vision: existing?.vision || false,
+                ...m
+            };
+        });
+        
+        return merged.length > 0 ? merged : ALL_MODELS;
     } catch (error) {
-        console.warn('[GLM-CN] Error fetching models:', error.message);
-        return [];
+        console.warn('[GLM-CN] Using static model list:', error.message);
+        return ALL_MODELS;
     }
 }
 
 export async function translate(text, targetLang, modelId, apiKey, sourceLang = 'auto') {
-    if (!apiKey) {
-        throw new Error('API key is required');
-    }
+    if (!apiKey) throw new Error('API key is required');
 
-    const model = modelId || FALLBACK_TEXT_MODEL;
-
+    const model = modelId || 'glm-4.7-flash';
     const prompt = TRANSLATION_PROMPT(text, targetLang, sourceLang);
 
     const controller = new AbortController();
@@ -67,14 +94,8 @@ export async function translate(text, targetLang, modelId, apiKey, sourceLang = 
             body: JSON.stringify({
                 model: model,
                 messages: [
-                    {
-                        role: 'system',
-                        content: 'You are a professional translator. Translate accurately. Only output the translation.'
-                    },
-                    {
-                        role: 'user',
-                        content: prompt
-                    }
+                    { role: 'system', content: 'You are a professional translator. Translate accurately. Only output the translation.' },
+                    { role: 'user', content: prompt }
                 ],
                 temperature: 0.3,
                 max_tokens: 4096
@@ -86,42 +107,26 @@ export async function translate(text, targetLang, modelId, apiKey, sourceLang = 
 
         if (!response.ok) {
             const error = await response.json().catch(() => ({}));
-            const errorMsg = error.error?.message || `HTTP ${response.status}`;
-            throw new Error(`GLM-CN: ${errorMsg}`);
+            throw new Error(`GLM-CN: ${error.error?.message || `HTTP ${response.status}`}`);
         }
 
         const data = await response.json();
-
         if (!data.choices?.[0]?.message?.content) {
-            throw new Error('GLM-CN: Invalid response format');
+            throw new Error('GLM-CN: Invalid response');
         }
 
         return data.choices[0].message.content.trim();
-
     } catch (error) {
         clearTimeout(timeoutId);
-        if (error.name === 'AbortError') {
-            throw new Error('GLM-CN: Request timeout');
-        }
         throw error;
     }
 }
 
 export async function validateApiKey(apiKey) {
     try {
-        // Try to fetch models first
         const models = await fetchModels(apiKey);
-        if (models.length > 0) return true;
-        
-        // Try simple translation
-        await translate('Hi', 'id', FALLBACK_TEXT_MODEL, apiKey, 'en');
-        return true;
-    } catch (error) {
-        console.error('[GLM-CN] Validation error:', error.message);
-        // If model not found, API key might still be valid
-        if (error.message.includes('model') || error.message.includes('Model')) {
-            return true;
-        }
+        return models.length > 0;
+    } catch {
         return false;
     }
 }
@@ -129,9 +134,14 @@ export async function validateApiKey(apiKey) {
 export async function vision(imageBase64, prompt, apiKey, modelId = null) {
     if (!apiKey) throw new Error('API key is required');
 
-    const model = modelId || FALLBACK_VISION_MODEL;
+    const visionModels = [
+        'glm-4.6v',
+        'glm-ocr',
+        'glm-4.6v-flash',
+        'glm-4v-flash'
+    ];
     
-    console.log(`[GLM-CN] Vision using model: ${model}`);
+    const model = modelId || visionModels[0];
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 60000);
@@ -151,9 +161,7 @@ export async function vision(imageBase64, prompt, apiKey, modelId = null) {
                         content: [
                             { 
                                 type: 'image_url', 
-                                image_url: { 
-                                    url: imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}`
-                                } 
+                                image_url: { url: imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}` }
                             },
                             { type: 'text', text: prompt }
                         ]
@@ -169,12 +177,10 @@ export async function vision(imageBase64, prompt, apiKey, modelId = null) {
 
         if (!response.ok) {
             const error = await response.json().catch(() => ({}));
-            const errorMsg = error.error?.message || `HTTP ${response.status}`;
-            throw new Error(`GLM-CN Vision: ${errorMsg}`);
+            throw new Error(`GLM-CN Vision: ${error.error?.message || `HTTP ${response.status}`}`);
         }
 
         const data = await response.json();
-
         if (!data.choices?.[0]?.message?.content) {
             throw new Error('GLM-CN Vision: Empty response');
         }
@@ -183,9 +189,6 @@ export async function vision(imageBase64, prompt, apiKey, modelId = null) {
 
     } catch (error) {
         clearTimeout(timeoutId);
-        if (error.name === 'AbortError') {
-            throw new Error('GLM-CN Vision: Timeout');
-        }
         throw error;
     }
 }

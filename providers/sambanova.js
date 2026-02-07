@@ -1,26 +1,32 @@
-// SambaNova Provider - with Fallback Models
-// API Endpoint: https://api.sambanova.ai/v1
+// SambaNova Provider - Complete Model List
+// API: https://api.sambanova.ai/v1
+// Docs: https://docs.sambanova.ai/docs/en/models/sambacloud-models
 
 import { TRANSLATION_PROMPT } from '../utils/constants.js';
 
 const API_ENDPOINT = 'https://api.sambanova.ai/v1/chat/completions';
 const MODELS_ENDPOINT = 'https://api.sambanova.ai/v1/models';
 
-// Fallback models for SambaNova
-const FALLBACK_TEXT_MODEL = 'Meta-Llama-3.1-405B-Instruct';
-const FALLBACK_VISION_MODEL = 'Llama-3.2-11B-Vision-Instruct';
+// ALL SambaNova Models (from documentation)
+const ALL_MODELS = [
+    // Production Models
+    { id: 'DeepSeek-R1-0528', name: 'DeepSeek R1', type: 'text', context: '128k' },
+    { id: 'DeepSeek-V3-0324', name: 'DeepSeek V3', type: 'text', context: '128k' },
+    { id: 'DeepSeek-V3.1', name: 'DeepSeek V3.1', type: 'text', context: '128k' },
+    { id: 'DeepSeek-R1-Distill-Llama-70B', name: 'DeepSeek R1 Distill 70B', type: 'text', context: '128k' },
+    { id: 'Meta-Llama-3.3-70B-Instruct', name: 'Llama 3.3 70B', type: 'text', context: '128k' },
+    { id: 'Meta-Llama-3.1-8B-Instruct', name: 'Llama 3.1 8B', type: 'text', context: '16k' },
+    
+    // Preview/Vision Models
+    { id: 'Llama-4-Maverick-17B-128E-Instruct', name: 'Llama 4 Maverick', type: 'vision', vision: true, context: '128k' },
+    { id: 'gpt-oss-120b', name: 'GPT OSS 120B', type: 'text', context: '128k' },
+    { id: 'Qwen3-235B-A22B-Instruct-2507', name: 'Qwen3 235B', type: 'text', context: '64k' },
+    { id: 'Qwen3-32B', name: 'Qwen3 32B', type: 'text', context: '8k' },
+];
 
-/**
- * Fetch all available models from SambaNova
- * @param {string} apiKey - API key
- * @returns {Promise<Array>} Array of model objects
- */
 export async function fetchModels(apiKey) {
-    if (!apiKey) {
-        console.warn('[SambaNova] No API key provided');
-        return [];
-    }
-
+    if (!apiKey) return ALL_MODELS;
+    
     try {
         const response = await fetch(MODELS_ENDPOINT, {
             headers: { 
@@ -30,28 +36,35 @@ export async function fetchModels(apiKey) {
         });
 
         if (!response.ok) {
-            console.warn(`[SambaNova] Failed to fetch models: HTTP ${response.status}`);
-            return [];
+            console.warn(`[SambaNova] Using static model list`);
+            return ALL_MODELS;
         }
 
         const data = await response.json();
-        const models = data.data || [];
+        const apiModels = data.data || [];
         
-        console.log(`[SambaNova] Fetched ${models.length} models`);
-        return models;
+        const merged = apiModels.map(m => {
+            const existing = ALL_MODELS.find(em => em.id === (m.id || m.model));
+            return {
+                id: m.id || m.model,
+                name: existing?.name || (m.id || m.model),
+                type: existing?.type || 'text',
+                vision: existing?.vision || false,
+                ...m
+            };
+        });
+        
+        return merged.length > 0 ? merged : ALL_MODELS;
     } catch (error) {
-        console.warn('[SambaNova] Error fetching models:', error.message);
-        return [];
+        console.warn('[SambaNova] Using static model list:', error.message);
+        return ALL_MODELS;
     }
 }
 
 export async function translate(text, targetLang, modelId, apiKey, sourceLang = 'auto') {
-    if (!apiKey) {
-        throw new Error('API key is required');
-    }
+    if (!apiKey) throw new Error('API key is required');
 
-    const model = modelId || FALLBACK_TEXT_MODEL;
-
+    const model = modelId || 'Meta-Llama-3.3-70B-Instruct';
     const prompt = TRANSLATION_PROMPT(text, targetLang, sourceLang);
 
     const controller = new AbortController();
@@ -67,14 +80,8 @@ export async function translate(text, targetLang, modelId, apiKey, sourceLang = 
             body: JSON.stringify({
                 model: model,
                 messages: [
-                    {
-                        role: 'system',
-                        content: 'You are a professional translator. Translate accurately. Only output the translation.'
-                    },
-                    {
-                        role: 'user',
-                        content: prompt
-                    }
+                    { role: 'system', content: 'You are a professional translator. Translate accurately. Only output the translation.' },
+                    { role: 'user', content: prompt }
                 ],
                 temperature: 0.3,
                 max_tokens: 4096
@@ -86,38 +93,26 @@ export async function translate(text, targetLang, modelId, apiKey, sourceLang = 
 
         if (!response.ok) {
             const error = await response.json().catch(() => ({}));
-            const errorMsg = error.error?.message || `HTTP ${response.status}`;
-            throw new Error(`SambaNova: ${errorMsg}`);
+            throw new Error(`SambaNova: ${error.error?.message || `HTTP ${response.status}`}`);
         }
 
         const data = await response.json();
-
         if (!data.choices?.[0]?.message?.content) {
-            throw new Error('SambaNova: Invalid response format');
+            throw new Error('SambaNova: Invalid response');
         }
 
         return data.choices[0].message.content.trim();
-
     } catch (error) {
         clearTimeout(timeoutId);
-        if (error.name === 'AbortError') {
-            throw new Error('SambaNova: Request timeout');
-        }
         throw error;
     }
 }
 
 export async function validateApiKey(apiKey) {
     try {
-        // Try to fetch models as validation
         const models = await fetchModels(apiKey);
-        if (models.length > 0) return true;
-        
-        // Try a simple translation
-        await translate('Hi', 'id', FALLBACK_TEXT_MODEL, apiKey, 'en');
-        return true;
-    } catch (error) {
-        console.error('[SambaNova] Validation error:', error.message);
+        return models.length > 0;
+    } catch {
         return false;
     }
 }
@@ -125,9 +120,12 @@ export async function validateApiKey(apiKey) {
 export async function vision(imageBase64, prompt, apiKey, modelId = null) {
     if (!apiKey) throw new Error('API key is required');
 
-    const model = modelId || FALLBACK_VISION_MODEL;
+    // SambaNova vision models
+    const visionModels = [
+        'Llama-4-Maverick-17B-128E-Instruct'
+    ];
     
-    console.log(`[SambaNova] Vision using model: ${model}`);
+    const model = modelId || visionModels[0];
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 60000);
@@ -146,12 +144,7 @@ export async function vision(imageBase64, prompt, apiKey, modelId = null) {
                         role: 'user',
                         content: [
                             { type: 'text', text: prompt },
-                            { 
-                                type: 'image_url', 
-                                image_url: { 
-                                    url: imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}`
-                                } 
-                            }
+                            { type: 'image_url', image_url: { url: imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}` } }
                         ]
                     }
                 ],
@@ -165,24 +158,16 @@ export async function vision(imageBase64, prompt, apiKey, modelId = null) {
 
         if (!response.ok) {
             const error = await response.json().catch(() => ({}));
-            const errorMsg = error.error?.message || `HTTP ${response.status}`;
-            throw new Error(`SambaNova Vision: ${errorMsg}`);
+            throw new Error(`SambaNova Vision: ${error.error?.message || `HTTP ${response.status}`}`);
         }
 
         const data = await response.json();
         const content = data.choices?.[0]?.message?.content;
-
-        if (!content) {
-            throw new Error('SambaNova Vision: Empty response');
-        }
-
+        if (!content) throw new Error('Empty response');
         return content;
 
     } catch (error) {
         clearTimeout(timeoutId);
-        if (error.name === 'AbortError') {
-            throw new Error('SambaNova Vision: Timeout');
-        }
         throw error;
     }
 }

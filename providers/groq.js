@@ -1,26 +1,39 @@
-// Groq Provider - Fully Dynamic Model Selection with Fallback
-// API Endpoint: https://api.groq.com/openai/v1
+// Groq Provider - Complete Model List
+// API: https://api.groq.com/openai/v1
+// Docs: https://console.groq.com/docs/models
 
 import { TRANSLATION_PROMPT } from '../utils/constants.js';
 
 const API_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const MODELS_ENDPOINT = 'https://api.groq.com/openai/v1/models';
 
-// Fallback models if API fetch fails
-const FALLBACK_TEXT_MODEL = 'llama-3.3-70b-versatile';
-const FALLBACK_VISION_MODEL = 'llama-3.2-90b-vision-preview';
+// ALL Groq Models (from documentation)
+const ALL_MODELS = [
+    // Production Models
+    { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B', type: 'text', speed: '560 TPS' },
+    { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', type: 'text', speed: '280 TPS' },
+    { id: 'meta-llama/llama-guard-4-12b', name: 'Llama Guard 4 12B', type: 'text', speed: '1200 TPS' },
+    { id: 'openai/gpt-oss-120b', name: 'GPT OSS 120B', type: 'text', speed: '500 TPS' },
+    { id: 'openai/gpt-oss-20b', name: 'GPT OSS 20B', type: 'text', speed: '1000 TPS' },
+    
+    // Vision Models (Preview)
+    { id: 'meta-llama/llama-4-maverick-17b-128e-instruct', name: 'Llama 4 Maverick', type: 'vision', vision: true },
+    { id: 'meta-llama/llama-4-scout-17b-16e-instruct', name: 'Llama 4 Scout', type: 'vision', vision: true },
+    { id: 'llama-3.2-90b-vision-preview', name: 'Llama 3.2 90B Vision', type: 'vision', vision: true },
+    { id: 'llama-3.2-11b-vision-preview', name: 'Llama 3.2 11B Vision', type: 'vision', vision: true },
+    { id: 'llama-3.2-1b-preview', name: 'Llama 3.2 1B', type: 'text' },
+    { id: 'llama-3.2-3b-preview', name: 'Llama 3.2 3B', type: 'text' },
+    
+    // Other Models
+    { id: 'moonshotai/kimi-k2-instruct-0905', name: 'Kimi K2', type: 'text' },
+    { id: 'qwen/qwen3-32b', name: 'Qwen3 32B', type: 'text' },
+    { id: 'whisper-large-v3', name: 'Whisper Large V3', type: 'audio' },
+    { id: 'whisper-large-v3-turbo', name: 'Whisper Large V3 Turbo', type: 'audio' },
+];
 
-/**
- * Fetch all available models from Groq
- * @param {string} apiKey - API key
- * @returns {Promise<Array>} Array of model objects
- */
 export async function fetchModels(apiKey) {
-    if (!apiKey) {
-        console.warn('[Groq] No API key provided');
-        return [];
-    }
-
+    if (!apiKey) return ALL_MODELS;
+    
     try {
         const response = await fetch(MODELS_ENDPOINT, {
             headers: { 
@@ -30,29 +43,36 @@ export async function fetchModels(apiKey) {
         });
 
         if (!response.ok) {
-            console.warn(`[Groq] Failed to fetch models: HTTP ${response.status}`);
-            return [];
+            console.warn(`[Groq] Using static model list`);
+            return ALL_MODELS;
         }
 
         const data = await response.json();
-        const models = data.data || [];
+        const apiModels = data.data || [];
         
-        console.log(`[Groq] Fetched ${models.length} models`);
-        return models;
+        // Merge API models with our list
+        const merged = apiModels.map(m => {
+            const existing = ALL_MODELS.find(em => em.id === (m.id || m.model));
+            return {
+                id: m.id || m.model,
+                name: existing?.name || (m.id || m.model).split('/').pop(),
+                type: existing?.type || 'text',
+                vision: existing?.vision || false,
+                ...m
+            };
+        });
+        
+        return merged.length > 0 ? merged : ALL_MODELS;
     } catch (error) {
-        console.warn('[Groq] Error fetching models:', error.message);
-        return [];
+        console.warn('[Groq] Using static model list:', error.message);
+        return ALL_MODELS;
     }
 }
 
 export async function translate(text, targetLang, modelId, apiKey, sourceLang = 'auto') {
-    if (!apiKey) {
-        throw new Error('API key is required');
-    }
+    if (!apiKey) throw new Error('API key is required');
 
-    // Use provided model or fallback
-    const model = modelId || FALLBACK_TEXT_MODEL;
-
+    const model = modelId || 'llama-3.3-70b-versatile';
     const prompt = TRANSLATION_PROMPT(text, targetLang, sourceLang);
 
     const controller = new AbortController();
@@ -68,14 +88,8 @@ export async function translate(text, targetLang, modelId, apiKey, sourceLang = 
             body: JSON.stringify({
                 model: model,
                 messages: [
-                    {
-                        role: 'system',
-                        content: 'You are a professional translator. Translate accurately. Only output the translation.'
-                    },
-                    {
-                        role: 'user',
-                        content: prompt
-                    }
+                    { role: 'system', content: 'You are a professional translator. Translate accurately. Only output the translation.' },
+                    { role: 'user', content: prompt }
                 ],
                 temperature: 0.3,
                 max_tokens: 4096
@@ -87,38 +101,26 @@ export async function translate(text, targetLang, modelId, apiKey, sourceLang = 
 
         if (!response.ok) {
             const error = await response.json().catch(() => ({}));
-            const errorMsg = error.error?.message || `HTTP ${response.status}`;
-            throw new Error(`Groq: ${errorMsg}`);
+            throw new Error(`Groq: ${error.error?.message || `HTTP ${response.status}`}`);
         }
 
         const data = await response.json();
-
         if (!data.choices?.[0]?.message?.content) {
-            throw new Error('Groq: Invalid response format');
+            throw new Error('Groq: Invalid response');
         }
 
         return data.choices[0].message.content.trim();
-
     } catch (error) {
         clearTimeout(timeoutId);
-        if (error.name === 'AbortError') {
-            throw new Error('Groq: Request timeout');
-        }
         throw error;
     }
 }
 
 export async function validateApiKey(apiKey) {
     try {
-        // Try to fetch models as validation
         const models = await fetchModels(apiKey);
-        if (models.length > 0) return true;
-        
-        // If no models returned, try a simple translation
-        await translate('Hi', 'id', FALLBACK_TEXT_MODEL, apiKey, 'en');
-        return true;
-    } catch (error) {
-        console.error('[Groq] Validation error:', error.message);
+        return models.length > 0;
+    } catch {
         return false;
     }
 }
@@ -126,10 +128,15 @@ export async function validateApiKey(apiKey) {
 export async function vision(imageBase64, prompt, apiKey, modelId = null) {
     if (!apiKey) throw new Error('API key is required');
 
-    // Use provided model or fallback vision model
-    const model = modelId || FALLBACK_VISION_MODEL;
-
-    console.log(`[Groq] Vision using model: ${model}`);
+    // Vision models available on Groq
+    const visionModels = [
+        'meta-llama/llama-4-maverick-17b-128e-instruct',
+        'meta-llama/llama-4-scout-17b-16e-instruct',
+        'llama-3.2-90b-vision-preview',
+        'llama-3.2-11b-vision-preview'
+    ];
+    
+    const model = modelId || visionModels[0];
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 60000);
@@ -148,12 +155,7 @@ export async function vision(imageBase64, prompt, apiKey, modelId = null) {
                         role: 'user',
                         content: [
                             { type: 'text', text: prompt },
-                            { 
-                                type: 'image_url', 
-                                image_url: { 
-                                    url: imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}`
-                                } 
-                            }
+                            { type: 'image_url', image_url: { url: imageBase64.startsWith('data:') ? imageBase64 : `data:image/jpeg;base64,${imageBase64}` } }
                         ]
                     }
                 ],
@@ -167,30 +169,16 @@ export async function vision(imageBase64, prompt, apiKey, modelId = null) {
 
         if (!response.ok) {
             const error = await response.json().catch(() => ({}));
-            const errorMsg = error.error?.message || `HTTP ${response.status}`;
-            
-            // Jika model vision tidak tersedia, beri pesan error yang jelas
-            if (errorMsg.includes('model') || response.status === 404) {
-                throw new Error(`Vision model ${model} not available. Try using OpenRouter for vision tasks.`);
-            }
-            
-            throw new Error(`Groq Vision: ${errorMsg}`);
+            throw new Error(`Groq Vision: ${error.error?.message || `HTTP ${response.status}`}`);
         }
 
         const data = await response.json();
         const content = data.choices?.[0]?.message?.content;
-
-        if (!content) {
-            throw new Error('Groq Vision: Empty response');
-        }
-
+        if (!content) throw new Error('Empty response');
         return content;
 
     } catch (error) {
         clearTimeout(timeoutId);
-        if (error.name === 'AbortError') {
-            throw new Error('Groq Vision: Timeout');
-        }
         throw error;
     }
 }
