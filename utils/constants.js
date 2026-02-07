@@ -5,7 +5,6 @@ export const PROVIDERS = {
   OPENROUTER: {
     id: 'openrouter',
     name: 'OpenRouter',
-    info: 'Best for manga/comic. Auto-selects vision models from available API models.',
     apiEndpoint: 'https://openrouter.ai/api/v1/chat/completions',
     tutorialUrl: 'https://openrouter.ai/keys',
     requiresApiKey: true,

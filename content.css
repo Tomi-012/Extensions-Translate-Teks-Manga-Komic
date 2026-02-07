@@ -1,4 +1,4 @@
-/* Screen Translator Pro - Precise Manga/Comic Bubble Styles */
+/* Screen Translator Pro - Dynamic Text-Aware Bubble Styles */
 
 /* Draggable Button */
 #st-fab {
@@ -99,51 +99,56 @@
   height: 20px !important;
 }
 
-/* PRECISE MANGA TEXT BOX - Exact Bubble Sizing */
+/* TEXT-AWARE MANGA TEXT BOX */
 .st-text-box {
   position: fixed !important;
   pointer-events: auto !important;
   z-index: 2147483647 !important;
   
-  /* Clean white background like manga bubbles */
+  /* Dynamic sizing based on content */
+  width: auto !important;
+  height: auto !important;
+  min-width: 30px !important;
+  min-height: 20px !important;
+  
+  /* White background like manga bubbles */
   background-color: rgba(255, 255, 255, 0.98) !important;
   color: #1a1a1a !important;
   
-  /* Typography - compact for bubbles */
+  /* Typography */
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif !important;
   font-weight: 500 !important;
   text-align: center !important;
-  /* line-height di-set oleh JS secara dinamis */
   letter-spacing: -0.2px !important;
   
-  /* Subtle border like manga */
+  /* Subtle border */
   border: 1px solid rgba(0, 0, 0, 0.1) !important;
   
   /* Very subtle shadow */
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1) !important;
   
-  /* Center content vertically and horizontally */
-  display: flex !important;
+  /* Center content */
+  display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
   
-  /* Dynamic sizing from JS */
+  /* Padding - dynamic via JS */
   box-sizing: border-box !important;
   
-  /* Text handling - allow text to be fully visible */
+  /* Text handling - allow text to determine size */
   white-space: pre-wrap !important;
   word-wrap: break-word !important;
   overflow-wrap: break-word !important;
-  overflow: visible !important; /* Jangan sembunyikan teks yang overflow */
+  overflow: visible !important;
   
   /* Smooth rendering */
   transform: translateZ(0) !important;
   
   /* Transitions */
-  transition: transform 0.15s ease, box-shadow 0.15s ease !important;
+  transition: all 0.15s ease !important;
 }
 
-/* Hover effect - subtle */
+/* Hover effect */
 .st-text-box:hover {
   z-index: 2147483649 !important;
   background-color: rgba(255, 255, 255, 1) !important;
