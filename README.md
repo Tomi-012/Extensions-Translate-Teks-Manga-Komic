@@ -2,6 +2,8 @@
 
 AI-powered manga and comic translator using Vision OCR with **Dynamic Auto Model Selection**.
 
+![Extension Popup Settings](public/img/popup%20settings.png)
+
 ## What's New in v2.1
 
 ### Auto Model Selection

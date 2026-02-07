@@ -722,62 +722,6 @@
       logError('Error adjusting overlay:', e);
     }
   }
-      
-      // Pastikan minimum readability
-      fontSize = Math.max(7.5, fontSize);
-      
-      // Apply font size
-      overlay.style.fontSize = fontSize + 'px';
-      
-      // Calculate text fitting
-      const avgCharWidth = fontSize * 0.55;
-      const padding = 8;
-      const availableWidth = bubbleWidth - (padding * 2);
-      const charsPerLine = Math.floor(availableWidth / avgCharWidth);
-      const linesNeeded = Math.ceil(charCount / Math.max(charsPerLine, 1));
-      const lineHeight = fontSize * 1.25;
-      const textHeight = linesNeeded * lineHeight;
-      
-      // Default: gunakan ukuran bubble asli untuk posisi yang akurat
-      let finalWidth = bubbleWidth;
-      let finalHeight = bubbleHeight;
-      let finalLeft = originalLeft;
-      let finalTop = originalTop;
-      
-      // Jika teks terlalu panjang, expand secara proportional
-      if (textHeight > bubbleHeight * 0.85) {
-        // Hitung berapa kali lipat height yang dibutuhkan
-        const heightRatio = textHeight / (bubbleHeight * 0.85);
-        finalHeight = Math.min(bubbleHeight * Math.min(heightRatio * 1.1, 1.4), bubbleHeight * 1.3);
-        
-        // Center vertical expansion
-        const heightDiff = finalHeight - bubbleHeight;
-        finalTop = originalTop - (heightDiff / 2);
-      }
-      
-      // Jika teks sangat panjang horizontal, expand width
-      if (charCount > charsPerLine * 2) {
-        finalWidth = Math.min(bubbleWidth * 1.2, bubbleWidth + 50);
-        const widthDiff = finalWidth - bubbleWidth;
-        finalLeft = originalLeft - (widthDiff / 2);
-      }
-      
-      // Apply final dimensions and position
-      overlay.style.width = finalWidth.toFixed(1) + 'px';
-      overlay.style.height = finalHeight.toFixed(1) + 'px';
-      overlay.style.left = finalLeft.toFixed(1) + 'px';
-      overlay.style.top = finalTop.toFixed(1) + 'px';
-      
-      // Border radius proportional
-      const borderRadius = Math.min(10, Math.min(finalWidth, finalHeight) * 0.15);
-      overlay.style.borderRadius = borderRadius + 'px';
-      
-      log(`Positioned bubble ${index}: ${finalLeft.toFixed(0)},${finalTop.toFixed(0)} ${finalWidth.toFixed(0)}x${finalHeight.toFixed(0)}px, font=${fontSize.toFixed(1)}px`);
-      
-    } catch (e) {
-      logError('Error adjusting overlay:', e);
-    }
-  }
 
   // --- Helper: Make Element Draggable ---
   function makeDraggable(element) {
