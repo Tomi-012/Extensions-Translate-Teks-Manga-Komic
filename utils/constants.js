@@ -1,129 +1,124 @@
-// Constants for Full Page Translator Pro Extension
+// Constants for Screen Translator Pro Extension
 
-// Provider configurations - DYNAMIC MODEL SELECTION
 export const PROVIDERS = {
   OPENROUTER: {
     id: 'openrouter',
     name: 'OpenRouter',
+    info: 'OpenAI-compatible router with live model discovery and strong multimodal support.',
     apiEndpoint: 'https://openrouter.ai/api/v1/chat/completions',
     tutorialUrl: 'https://openrouter.ai/keys',
     requiresApiKey: true,
     supportsVision: true,
-    models: [] // Fetched dynamically from API
+    models: []
   },
   GROQ: {
     id: 'groq',
     name: 'Groq',
-    info: 'Fastest inference. Auto-selects models from API.',
+    info: 'Fast OpenAI-compatible API with live model discovery.',
     apiEndpoint: 'https://api.groq.com/openai/v1/chat/completions',
     tutorialUrl: 'https://console.groq.com/keys',
     requiresApiKey: true,
     supportsVision: true,
-    models: [] // Fetched dynamically from API
+    models: []
   },
   GLM_GLOBAL: {
     id: 'glm-global',
     name: 'GLM Global',
-    info: 'Zhipu AI Global. Auto model selection.',
-    apiEndpoint: 'https://api.z.ai/v1/chat/completions',
+    info: 'Z.AI global endpoint for GLM chat and vision models.',
+    apiEndpoint: 'https://api.z.ai/api/paas/v4/chat/completions',
     tutorialUrl: 'https://z.ai/manage-apikey/apikey-list',
     requiresApiKey: true,
     supportsVision: true,
-    models: [] // Fetched dynamically from API
+    models: []
   },
   GLM_CN: {
     id: 'glm-cn',
     name: 'GLM China',
-    info: 'Zhipu AI China. Auto model selection.',
+    info: 'BigModel China endpoint for GLM chat and vision models.',
     apiEndpoint: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
     tutorialUrl: 'https://open.bigmodel.cn/usercenter/apikeys',
     requiresApiKey: true,
     supportsVision: true,
-    models: [] // Fetched dynamically from API
+    models: []
   },
   SAMBANOVA: {
     id: 'sambanova',
     name: 'SambaNova',
-    info: 'Large models. Auto model selection.',
+    info: 'OpenAI-compatible inference API with live model discovery.',
     apiEndpoint: 'https://api.sambanova.ai/v1/chat/completions',
     tutorialUrl: 'https://cloud.sambanova.ai/apis',
     requiresApiKey: true,
     supportsVision: true,
-    models: [] // Fetched dynamically from API
+    models: []
   },
   HUGGINGFACE: {
     id: 'huggingface',
     name: 'HuggingFace',
-    info: 'Access to thousands of models. Text translation only.',
-    apiEndpoint: 'https://api-inference.huggingface.co/models',
+    info: 'Inference Providers router with OpenAI-compatible chat completions.',
+    apiEndpoint: 'https://router.huggingface.co/v1/chat/completions',
     tutorialUrl: 'https://huggingface.co/settings/tokens',
     requiresApiKey: true,
-    supportsVision: false,
-    models: [] // Fetched dynamically from API
+    supportsVision: true,
+    models: []
   }
 };
 
-// Language codes (ISO 639-1)
 export const LANGUAGES = [
   { code: 'auto', name: 'Auto Detect' },
   { code: 'id', name: 'Indonesian (Bahasa Indonesia)' },
   { code: 'en', name: 'English' },
-  { code: 'ja', name: 'Japanese (日本語)' },
-  { code: 'zh', name: 'Chinese (中文)' },
-  { code: 'ko', name: 'Korean (한국어)' },
-  { code: 'es', name: 'Spanish (Español)' },
-  { code: 'fr', name: 'French (Français)' },
+  { code: 'ja', name: 'Japanese (Nihongo)' },
+  { code: 'zh', name: 'Chinese (Zhongwen)' },
+  { code: 'ko', name: 'Korean (Hanguk-eo)' },
+  { code: 'es', name: 'Spanish (Espanol)' },
+  { code: 'fr', name: 'French (Francais)' },
   { code: 'de', name: 'German (Deutsch)' },
-  { code: 'pt', name: 'Portuguese (Português)' },
-  { code: 'ru', name: 'Russian (Русский)' },
-  { code: 'ar', name: 'Arabic (العربية)' },
-  { code: 'hi', name: 'Hindi (हिन्दी)' },
-  { code: 'th', name: 'Thai (ไทย)' },
-  { code: 'vi', name: 'Vietnamese (Tiếng Việt)' },
+  { code: 'pt', name: 'Portuguese (Portugues)' },
+  { code: 'ru', name: 'Russian (Russkiy)' },
+  { code: 'ar', name: 'Arabic' },
+  { code: 'hi', name: 'Hindi' },
+  { code: 'th', name: 'Thai' },
+  { code: 'vi', name: 'Vietnamese (Tieng Viet)' },
   { code: 'it', name: 'Italian (Italiano)' },
   { code: 'nl', name: 'Dutch (Nederlands)' },
   { code: 'pl', name: 'Polish (Polski)' },
-  { code: 'tr', name: 'Turkish (Türkçe)' },
+  { code: 'tr', name: 'Turkish (Turkce)' },
   { code: 'sv', name: 'Swedish (Svenska)' }
 ];
 
-// Default settings
 export const DEFAULT_SETTINGS = {
   provider: 'openrouter',
   model: 'auto',
-  yourLanguage: 'id', // Indonesian
-  targetLanguage: 'id', // Target translation language
-  theme: 'auto', // auto, light, dark
+  yourLanguage: 'id',
+  targetLanguage: 'id',
+  theme: 'auto',
   apiKeys: {},
   showTranslationHistory: true,
   autoDetectLanguage: true,
-  enableOCR: true // Enable OCR for image translation
+  enableOCR: true
 };
 
-// Storage keys
 export const STORAGE_KEYS = {
   SETTINGS: 'translator_settings',
   API_KEYS: 'translator_api_keys',
   HISTORY: 'translator_history'
 };
 
-// Translation prompt template
 export const TRANSLATION_PROMPT = (text, targetLang, sourceLang = 'auto') => {
-  const langName = LANGUAGES.find(l => l.code === targetLang)?.name || targetLang;
+  const langName = LANGUAGES.find(lang => lang.code === targetLang)?.name || targetLang;
 
   if (sourceLang === 'auto') {
     return `Translate the following text to ${langName}. Only respond with the translation, nothing else:\n\n${text}`;
   }
 
-  const sourceLangName = LANGUAGES.find(l => l.code === sourceLang)?.name || sourceLang;
+  const sourceLangName = LANGUAGES.find(lang => lang.code === sourceLang)?.name || sourceLang;
   return `Translate the following text from ${sourceLangName} to ${langName}. Only respond with the translation, nothing else:\n\n${text}`;
 };
 
-// UI Messages
 export const UI_MESSAGES = {
   TRANSLATING: 'Menerjemahkan...',
   ERROR: 'Terjadi kesalahan',
-  NO_API_KEY: 'API Key belum diatur',
+  NO_API_KEY: 'API key belum diatur',
   COPIED: 'Tersalin!',
   SELECT_TEXT: 'Pilih teks untuk menerjemahkan'
 };

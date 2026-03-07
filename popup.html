@@ -1,17 +1,16 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="id">
 
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Screen Translator Pro</title>
   <link rel="stylesheet" href="popup.css">
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
 
 <body>
   <div class="popup-container">
-    <!-- Header -->
     <div class="header">
       <div class="brand">
         <div class="logo">
@@ -25,21 +24,19 @@
             <path d="M14 18h6" />
           </svg>
         </div>
-        <span class="title">Screen Translator</span>
+        <div class="brand-copy">
+          <span class="title">Screen Translator</span>
+          <span class="subtitle">Bubble overlay untuk manga dan komik</span>
+        </div>
       </div>
       <div class="version">v2.1</div>
     </div>
 
-    <!-- Content -->
     <div class="content">
-
-      <!-- Target Language -->
       <div class="form-group">
-        <label>Translate to</label>
+        <label>Translate To</label>
         <div class="select-wrapper">
-          <select id="target-language">
-            <!-- Will be populated by JS -->
-          </select>
+          <select id="target-language"></select>
           <div class="select-arrow">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round">
@@ -49,12 +46,11 @@
         </div>
       </div>
 
-      <!-- Settings Toggles -->
       <div class="toggles">
         <label class="toggle-item">
           <div class="toggle-info">
             <div class="toggle-title">Translate Images (OCR)</div>
-            <div class="toggle-desc">Detect text in screenshots</div>
+            <div class="toggle-desc">Deteksi bubble dari screenshot yang terlihat</div>
           </div>
           <div class="toggle-switch">
             <input type="checkbox" id="mode-ocr" checked>
@@ -65,7 +61,7 @@
         <label class="toggle-item">
           <div class="toggle-info">
             <div class="toggle-title">Translate Text</div>
-            <div class="toggle-desc">Translate page text nodes</div>
+            <div class="toggle-desc">Terjemahkan text node halaman</div>
           </div>
           <div class="toggle-switch">
             <input type="checkbox" id="mode-text" checked>
@@ -76,13 +72,10 @@
 
       <div class="divider"></div>
 
-      <!-- Provider -->
       <div class="form-group">
         <label>AI Provider</label>
         <div class="select-wrapper">
-          <select id="provider-select">
-            <!-- Will be populated by JS -->
-          </select>
+          <select id="provider-select"></select>
           <div class="select-arrow">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round">
@@ -93,17 +86,14 @@
         <div id="provider-info" class="info-text"></div>
       </div>
 
-
-
-      <!-- API Key -->
       <div class="form-group">
         <div class="label-row">
           <label>API Key</label>
-          <a id="get-api-key-link" href="#" target="_blank">Get Key</a>
+          <a id="get-api-key-link" href="#" target="_blank" rel="noreferrer">Get Key</a>
         </div>
         <div class="input-wrapper">
           <input type="password" id="api-key-input" placeholder="sk-...">
-          <button id="toggle-api-key">
+          <button id="toggle-api-key" type="button" aria-label="Show or hide API key">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
               stroke-linecap="round" stroke-linejoin="round">
               <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
@@ -113,10 +103,8 @@
         </div>
         <div id="api-key-status" class="status-text"></div>
       </div>
-
     </div>
 
-    <!-- Footer -->
     <div class="footer">
       <button id="save-button">Save Settings</button>
     </div>

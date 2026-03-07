@@ -1,11 +1,10 @@
-// Provider Manager - Uses ALL available models from each provider
-
 import * as glmCn from './glm-cn.js';
 import * as glmGlobal from './glm-global.js';
 import * as groq from './groq.js';
 import * as sambanova from './sambanova.js';
 import * as openrouter from './openrouter.js';
 import * as huggingface from './huggingface.js';
+import { classifyProviderError } from './common.js';
 import { PROVIDERS } from '../utils/constants.js';
 
 const providerModules = {
@@ -17,214 +16,148 @@ const providerModules = {
     'huggingface': huggingface
 };
 
-// Model cache
-const modelCache = new Map();
-const CACHE_DURATION = 10 * 60 * 1000; // 10 minutes
-
-/**
- * Get ALL available models from provider API
- */
-export async function getAllModels(providerId, apiKey) {
-    const cacheKey = `${providerId}_all_models`;
-    const cached = modelCache.get(cacheKey);
-    
-    if (cached && (Date.now() - cached.timestamp) < CACHE_DURATION) {
-        console.log(`[ProviderManager] Using cached models for ${providerId}: ${cached.models.length} models`);
-        return cached.models;
-    }
-
+function getProviderModule(providerId) {
     const providerModule = providerModules[providerId];
-    if (!providerModule || !providerModule.fetchModels) {
-        return [];
-    }
-
-    try {
-        const models = await providerModule.fetchModels(apiKey);
-        if (models && models.length > 0) {
-            console.log(`[ProviderManager] Fetched ${models.length} models from ${providerId}`);
-            modelCache.set(cacheKey, { models, timestamp: Date.now() });
-            return models;
-        }
-    } catch (error) {
-        console.warn(`[ProviderManager] Failed to fetch models for ${providerId}:`, error.message);
-    }
-    
-    return [];
-}
-
-/**
- * Select ANY available model (no filtering - use what API provides)
- */
-function selectAnyModel(models, type = 'text') {
-    if (!models || models.length === 0) return null;
-    
-    // For vision, prefer models with vision capability
-    if (type === 'vision') {
-        const visionKeywords = ['vision', 'vl', 'multimodal', 'gemini', 'claude-3', 'gpt-4o', 'llava', 'qwen-vl', 'glm-4v', '4v'];
-        
-        const visionModels = models.filter(model => {
-            const id = (model.id || model.model || '').toLowerCase();
-            return visionKeywords.some(kw => id.includes(kw.toLowerCase()));
-        });
-        
-        if (visionModels.length > 0) {
-            const selected = visionModels[0].id || visionModels[0].model;
-            console.log(`[ProviderManager] Selected vision model: ${selected}`);
-            return selected;
-        }
-    }
-    
-    // Return first available model
-    const selected = models[0].id || models[0].model;
-    console.log(`[ProviderManager] Selected model: ${selected}`);
-    return selected;
-}
-
-/**
- * Check if provider has any models
- */
-export function hasModels(providerId, models) {
-    return models && models.length > 0;
-}
-
-/**
- * Check if provider supports vision with available models
- */
-export function supportsVision(providerId, models) {
-    if (!models || models.length === 0) return false;
-    
-    const visionKeywords = ['vision', 'vl', 'multimodal', 'gemini', 'claude-3', 'gpt-4o', 'llava', 'qwen-vl', 'glm-4v', '4v'];
-    
-    return models.some(model => {
-        const id = (model.id || model.model || '').toLowerCase();
-        return visionKeywords.some(kw => id.includes(kw.toLowerCase()));
-    });
-}
-
-/**
- * Translate text
- */
-export async function translate(providerId, text, targetLang, modelId, apiKey, sourceLang = 'auto') {
-    const providerModule = providerModules[providerId];
-
     if (!providerModule) {
         throw new Error(`Unknown provider: ${providerId}`);
     }
-
-    if (!apiKey) {
-        throw new Error(`API key is required for ${providerId}`);
-    }
-
-    try {
-        let effectiveModelId = modelId;
-        
-        // If auto, fetch and use any available model
-        if (!modelId || modelId === 'auto') {
-            const models = await getAllModels(providerId, apiKey);
-            effectiveModelId = selectAnyModel(models, 'text');
-            
-            if (!effectiveModelId) {
-                throw new Error(`No models available for ${providerId}. Check your API key.`);
-            }
-        }
-
-        return await providerModule.translate(text, targetLang, effectiveModelId, apiKey, sourceLang);
-    } catch (e) {
-        console.error(`[ProviderManager] Translation error for ${providerId}:`, e);
-        throw new Error(`Translation failed: ${e.message}`);
-    }
+    return providerModule;
 }
 
-/**
- * Perform Vision/OCR
- */
-export async function vision(providerId, imageBase64, prompt, apiKey, modelId = 'auto') {
-    const providerModule = providerModules[providerId];
-
-    if (!providerModule) {
-        throw new Error(`Unknown provider: ${providerId}`);
-    }
-
-    if (!providerModule.vision) {
-        throw new Error(`Provider ${providerId} does not support vision/OCR`);
-    }
-
-    if (!apiKey) {
-        throw new Error(`API key is required for ${providerId}`);
-    }
-
-    try {
-        let effectiveModelId = modelId;
-        
-        // If auto, fetch and use any available vision model
-        if (!modelId || modelId === 'auto') {
-            const models = await getAllModels(providerId, apiKey);
-            
-            if (!supportsVision(providerId, models)) {
-                const modelList = models.slice(0, 5).map(m => m.id || m.model).join(', ');
-                throw new Error(`${providerId} tidak memiliki model vision. Model tersedia: ${modelList}. Gunakan OpenRouter untuk vision.`);
-            }
-            
-            effectiveModelId = selectAnyModel(models, 'vision');
-            
-            if (!effectiveModelId) {
-                throw new Error(`No vision models available for ${providerId}`);
-            }
-        }
-
-        return await providerModule.vision(imageBase64, prompt, apiKey, effectiveModelId);
-    } catch (e) {
-        console.error(`[ProviderManager] Vision error for ${providerId}:`, e);
-        
-        if (e.message.includes('model') || e.message.includes('not found')) {
-            throw new Error(`${providerId}: Model tidak tersedia. Coba provider lain (OpenRouter direkomendasikan).`);
-        }
-        if (e.message.includes('401') || e.message.includes('unauthorized')) {
-            throw new Error(`${providerId}: API key tidak valid.`);
-        }
-        if (e.message.includes('429') || e.message.includes('rate limit')) {
-            throw new Error(`${providerId}: Rate limit. Tunggu sebentar dan coba lagi.`);
-        }
-        
-        throw e;
-    }
+function getProviderLabel(providerId) {
+    return Object.values(PROVIDERS).find(provider => provider.id === providerId)?.name || providerId;
 }
 
-/**
- * Get all providers
- */
+function wrapProviderError(providerId, error, mode = 'text') {
+    const providerLabel = getProviderLabel(providerId);
+    const kind = classifyProviderError(error);
+
+    if (kind === 'auth') {
+        return new Error(`${providerLabel}: API key tidak valid atau tidak punya akses ke provider ini.`);
+    }
+    if (kind === 'billing') {
+        return new Error(`${providerLabel}: API key valid, tetapi kredit/saldo atau billing provider bermasalah.`);
+    }
+    if (kind === 'rate_limit') {
+        return new Error(`${providerLabel}: Rate limit tercapai atau kuota habis.`);
+    }
+    if (kind === 'model') {
+        if (mode === 'vision') {
+            return new Error(`${providerLabel}: Tidak menemukan model vision yang aktif untuk akun ini.`);
+        }
+        return new Error(`${providerLabel}: Tidak menemukan model chat yang aktif untuk akun ini.`);
+    }
+
+    return new Error(`${providerLabel}: ${error.message}`);
+}
+
+export function supportsVision(providerId) {
+    return getProviderModule(providerId).supportsVision === true;
+}
+
 export function getAllProviders() {
     return PROVIDERS;
 }
 
-/**
- * Get provider info
- */
 export function getProviderInfo(providerId) {
-    return Object.values(PROVIDERS).find(p => p.id === providerId) || null;
+    return Object.values(PROVIDERS).find(provider => provider.id === providerId) || null;
 }
 
-/**
- * Validate API key
- */
-export async function validateApiKey(providerId, apiKey) {
-    const providerModule = providerModules[providerId];
+export async function translate(providerId, text, targetLang, modelId, apiKey, sourceLang = 'auto') {
+    const providerModule = getProviderModule(providerId);
 
-    if (!providerModule || !providerModule.validateApiKey) {
-        return false;
+    if (!apiKey) {
+        throw new Error(`${getProviderLabel(providerId)}: API key wajib diisi.`);
     }
 
     try {
-        return await providerModule.validateApiKey(apiKey);
+        return await providerModule.translate(text, targetLang, modelId, apiKey, sourceLang);
     } catch (error) {
-        console.error(`API key validation failed for ${providerId}:`, error);
-        return false;
+        console.error(`[ProviderManager] ${providerId} translate error:`, error);
+        throw wrapProviderError(providerId, error, 'text');
     }
 }
 
-/**
- * Clear model cache
- */
-export function clearModelCache() {
-    modelCache.clear();
+export async function vision(providerId, imageBase64, prompt, apiKey, modelId = 'auto') {
+    const providerModule = getProviderModule(providerId);
+
+    if (providerModule.supportsVision !== true || typeof providerModule.vision !== 'function') {
+        throw new Error(`${getProviderLabel(providerId)} tidak mendukung vision/OCR.`);
+    }
+
+    if (!apiKey) {
+        throw new Error(`${getProviderLabel(providerId)}: API key wajib diisi.`);
+    }
+
+    try {
+        return await providerModule.vision(imageBase64, prompt, apiKey, modelId);
+    } catch (error) {
+        console.error(`[ProviderManager] ${providerId} vision error:`, error);
+        throw wrapProviderError(providerId, error, 'vision');
+    }
+}
+
+export async function validateApiKey(providerId, apiKey) {
+    const probe = await checkConnection(providerId, apiKey);
+    return probe.ok;
+}
+
+export async function checkConnection(providerId, apiKey) {
+    const providerModule = getProviderModule(providerId);
+
+    if (!apiKey) {
+        return {
+            ok: false,
+            kind: 'missing',
+            message: `${getProviderLabel(providerId)}: API key wajib diisi.`,
+            models: [],
+            usedLiveModels: false
+        };
+    }
+
+    try {
+        if (typeof providerModule.checkConnection === 'function') {
+            return await providerModule.checkConnection(apiKey);
+        }
+
+        const ok = await providerModule.validateApiKey(apiKey);
+        return {
+            ok,
+            kind: ok ? 'ok' : 'auth',
+            message: ok ? '' : `${getProviderLabel(providerId)}: API key tidak valid atau provider menolak koneksi.`,
+            models: [],
+            usedLiveModels: false
+        };
+    } catch (error) {
+        console.error(`[ProviderManager] ${providerId} connection check error:`, error);
+        return {
+            ok: false,
+            kind: classifyProviderError(error),
+            message: error.message || `${getProviderLabel(providerId)}: Gagal mengecek koneksi provider.`,
+            models: [],
+            usedLiveModels: false
+        };
+    }
+}
+
+export async function getAllModels(providerId, apiKey) {
+    const providerModule = getProviderModule(providerId);
+
+    if (!apiKey) {
+        throw new Error('API key required');
+    }
+
+    return providerModule.fetchModels(apiKey);
+}
+
+export function clearModelCache(providerId = null) {
+    if (providerId) {
+        const providerModule = providerModules[providerId];
+        providerModule?.clearCache?.();
+        return;
+    }
+
+    Object.values(providerModules).forEach(providerModule => {
+        providerModule?.clearCache?.();
+    });
 }
