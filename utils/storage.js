@@ -1,6 +1,52 @@
 // Storage utility for Chrome extension
 import { STORAGE_KEYS, DEFAULT_SETTINGS } from './constants.js';
 
+// ============================================================
+// API key obfuscation (XOR cipher + Base64)
+// Catatan: ini obfuscation, bukan enkripsi tingkat militer.
+// Tujuannya agar key tidak terbaca plain-text di storage dump.
+// Format baru diawali marker "e:" setelah base64-decode;
+// key lama (plain base64) tetap terbaca untuk backward compat.
+// ============================================================
+const _XOR_KEY = 'ScreenTranslatorPro2026SecureKey!@#';
+const _ENC_MARKER = 'e:';
+
+function xorTransform(text) {
+    let result = '';
+    for (let i = 0; i < text.length; i++) {
+        result += String.fromCharCode(text.charCodeAt(i) ^ _XOR_KEY.charCodeAt(i % _XOR_KEY.length));
+    }
+    return result;
+}
+
+function encodeKey(plainKey) {
+    if (!plainKey) return '';
+    try {
+        // encodeURIComponent handles non-latin1 chars safely for btoa
+        const xored = xorTransform(unescape(encodeURIComponent(plainKey)));
+        return btoa(_ENC_MARKER + xored);
+    } catch (error) {
+        console.error('Failed to encode API key:', error);
+        return '';
+    }
+}
+
+function decodeKey(encodedKey) {
+    if (!encodedKey) return '';
+    try {
+        const decoded = atob(encodedKey);
+        if (decoded.startsWith(_ENC_MARKER)) {
+            const xored = decoded.slice(_ENC_MARKER.length);
+            return decodeURIComponent(escape(xorTransform(xored)));
+        }
+        // Legacy plain-base64 key: return as-is (will be migrated on next save)
+        return decoded;
+    } catch (error) {
+        console.warn('Failed to decode API key, ignoring stored value.');
+        return '';
+    }
+}
+
 /**
  * Get settings from Chrome storage
  * @returns {Promise<Object>} Settings object
@@ -40,11 +86,14 @@ export async function getApiKeys() {
         const result = await chrome.storage.local.get(STORAGE_KEYS.API_KEYS);
         const encoded = result[STORAGE_KEYS.API_KEYS] || {};
 
-        // Decode API keys
+        // Decode API keys (supports both new XOR+base64 and legacy plain base64)
         const decoded = {};
         for (const [provider, encodedKey] of Object.entries(encoded)) {
             if (encodedKey) {
-                decoded[provider] = atob(encodedKey);
+                const plain = decodeKey(encodedKey);
+                if (plain) {
+                    decoded[provider] = plain;
+                }
             }
         }
 
@@ -62,11 +111,12 @@ export async function getApiKeys() {
  */
 export async function saveApiKeys(apiKeys) {
     try {
-        // Encode API keys for basic security
+        // Encode API keys with XOR + Base64 (obfuscation, not real encryption)
         const encoded = {};
         for (const [provider, key] of Object.entries(apiKeys)) {
             if (key) {
-                encoded[provider] = btoa(key);
+                const enc = encodeKey(key);
+                if (enc) encoded[provider] = enc;
             }
         }
 
@@ -98,6 +148,17 @@ export async function getApiKey(providerId) {
 export async function saveApiKey(providerId, apiKey) {
     const apiKeys = await getApiKeys();
     apiKeys[providerId] = apiKey;
+    await saveApiKeys(apiKeys);
+}
+
+/**
+ * Delete API key for specific provider
+ * @param {string} providerId - Provider ID
+ * @returns {Promise<void>}
+ */
+export async function deleteApiKey(providerId) {
+    const apiKeys = await getApiKeys();
+    delete apiKeys[providerId];
     await saveApiKeys(apiKeys);
 }
 

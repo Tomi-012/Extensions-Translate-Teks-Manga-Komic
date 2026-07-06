@@ -1,6 +1,16 @@
 // Constants for Screen Translator Pro Extension
 
 export const PROVIDERS = {
+  NINE_ROUTER: {
+    id: '9router',
+    name: '9Router',
+    info: 'OpenAI-compatible aggregator (9router.masrori.my.id) dengan model multimodal Gemini, Claude, GLM, dan MIMO. API key diawali "sk-".',
+    apiEndpoint: 'https://9router.masrori.my.id/v1/chat/completions',
+    tutorialUrl: 'https://wa.me/6285890084378',
+    requiresApiKey: true,
+    supportsVision: true,
+    models: []
+  },
   OPENROUTER: {
     id: 'openrouter',
     name: 'OpenRouter',

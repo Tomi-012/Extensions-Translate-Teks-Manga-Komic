@@ -20,8 +20,12 @@ const provider = createOpenAiCompatibleProvider({
         vision: [
             'gemini-2.5-flash',
             'gemini-2.0-flash',
+            'gemma-3-27b',
+            'gemma-3-12b',
+            'gemma-3-4b',
             'gpt-4o-mini',
-            'llama-3.2-90b-vision'
+            'llama-3.2-90b-vision',
+            'llama-3.2-11b-vision'
         ]
     },
     fallbackModels: [
@@ -46,6 +50,30 @@ const provider = createOpenAiCompatibleProvider({
         {
             id: 'meta-llama/llama-3.2-90b-vision-instruct:free',
             name: 'Llama 3.2 90B Vision Free',
+            input_modalities: ['text', 'image'],
+            output_modalities: ['text']
+        },
+        {
+            id: 'meta-llama/llama-3.2-11b-vision-instruct:free',
+            name: 'Llama 3.2 11B Vision Free',
+            input_modalities: ['text', 'image'],
+            output_modalities: ['text']
+        },
+        {
+            id: 'google/gemma-3-27b-it:free',
+            name: 'Gemma 3 27B Free',
+            input_modalities: ['text', 'image'],
+            output_modalities: ['text']
+        },
+        {
+            id: 'google/gemma-3-12b-it:free',
+            name: 'Gemma 3 12B Free',
+            input_modalities: ['text', 'image'],
+            output_modalities: ['text']
+        },
+        {
+            id: 'google/gemma-3-4b-it:free',
+            name: 'Gemma 3 4B Free',
             input_modalities: ['text', 'image'],
             output_modalities: ['text']
         }

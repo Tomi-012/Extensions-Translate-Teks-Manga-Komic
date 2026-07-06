@@ -3,10 +3,14 @@ import { TRANSLATION_PROMPT } from '../utils/constants.js';
 const MODEL_CACHE_TTL_MS = 5 * 60 * 1000;
 const MODEL_CACHE = new Map();
 const LAST_WORKING_MODEL = new Map();
+// Models that just failed are put on a short cooldown so fallback attempts
+// don't waste time retrying a dead model within the same burst of requests.
+const FAILED_MODEL_COOLDOWN = new Map();
+const FAILED_MODEL_COOLDOWN_MS = 60 * 1000;
 const DEFAULT_TEXT_MAX_TOKENS = 4096;
-const DEFAULT_VISION_MAX_TOKENS = 1400;
+const DEFAULT_VISION_MAX_TOKENS = 4096;
 const DEFAULT_TEXT_TIMEOUT_MS = 30000;
-const DEFAULT_VISION_TIMEOUT_MS = 45000;
+const DEFAULT_VISION_TIMEOUT_MS = 120000;
 const VISION_SYSTEM_PROMPT = 'You are a strict OCR translation engine. Follow the requested schema exactly and return only compact valid JSON with no markdown or explanation.';
 
 function toArray(value) {
@@ -185,7 +189,7 @@ function inferVisionCapability(id, name, modalities) {
         return true;
     }
 
-    return /vision|vlm|multimodal|image-text-to-text|pixtral|llava|aya-vision|smolvlm|internvl|molmo|gemini|maverick|scout|gpt-4o|gpt-4\.1|4\.6v|4\.5v|qwen[\w.-]*-vl|llama-3\.2-(11b|90b)-vision/.test(corpus);
+    return /vision|vlm|multimodal|image-text-to-text|pixtral|llava|aya-vision|smolvlm|internvl|molmo|maverick|scout|gpt-4o|gpt-4\.1|4\.6v|4\.5v|qwen[\w.-]*-vl|llama-3\.2-(11b|90b)-vision|glm-4v|gemma-3|phi-4-multimodal|kosmos|neva|vila/.test(corpus);
 }
 
 function inferTextCapability(id, name, modalities) {
@@ -467,20 +471,35 @@ export function createOpenAiCompatibleProvider(config) {
         const pool = getCandidatePool(task, models);
         const livePool = pool.filter(model => model.source === 'live');
         const fallbackPool = pool.filter(model => model.source !== 'live');
+        
+        // Filter out models on cooldown (recently failed)
+        const now = Date.now();
+        const poolFiltered = pool.filter(model => {
+            const cooldownKey = `${config.id}:${normalizeToken(model.id)}`;
+            const cooldownUntil = FAILED_MODEL_COOLDOWN.get(cooldownKey);
+            if (cooldownUntil && now < cooldownUntil) {
+                return false; // skip this model, still on cooldown
+            }
+            return true;
+        });
+
+        const livePoolFiltered = poolFiltered.filter(model => model.source === 'live');
+        const fallbackPoolFiltered = poolFiltered.filter(model => model.source !== 'live');
+
         const ordered = [];
         const seen = new Set();
         const preferences = config.preferredModels?.[task] || [];
 
         for (const preference of preferences) {
-            const matched = livePool.find(model => matchPreference(model.id, preference)) ||
-                fallbackPool.find(model => matchPreference(model.id, preference));
+            const matched = livePoolFiltered.find(model => matchPreference(model.id, preference)) ||
+                fallbackPoolFiltered.find(model => matchPreference(model.id, preference));
             if (matched && !seen.has(normalizeToken(matched.id))) {
                 ordered.push(matched.id);
                 seen.add(normalizeToken(matched.id));
             }
         }
 
-        livePool
+        livePoolFiltered
             .sort((left, right) => scoreModel(task, right, config) - scoreModel(task, left, config))
             .forEach(model => {
                 const key = normalizeToken(model.id);
@@ -490,7 +509,7 @@ export function createOpenAiCompatibleProvider(config) {
                 }
             });
 
-        fallbackPool
+        fallbackPoolFiltered
             .sort((left, right) => scoreModel(task, right, config) - scoreModel(task, left, config))
             .forEach(model => {
                 const key = normalizeToken(model.id);
@@ -507,8 +526,13 @@ export function createOpenAiCompatibleProvider(config) {
         for (const fallbackId of fallbackPreferences) {
             const key = normalizeToken(fallbackId);
             if (!seen.has(key)) {
-                ordered.push(fallbackId);
-                seen.add(key);
+                // Check cooldown for fallback models too
+                const cooldownKey = `${config.id}:${key}`;
+                const cooldownUntil = FAILED_MODEL_COOLDOWN.get(cooldownKey);
+                if (!cooldownUntil || now >= cooldownUntil) {
+                    ordered.push(fallbackId);
+                    seen.add(key);
+                }
             }
         }
 
@@ -593,14 +617,31 @@ export function createOpenAiCompatibleProvider(config) {
 
             tried.add(normalized);
 
+            // Skip if this model is on cooldown from a recent failure (unless
+            // the caller explicitly requested this specific model).
+            if (!strictModel) {
+                const cooldownKey = `${config.id}:${normalized}`;
+                const cooldownUntil = FAILED_MODEL_COOLDOWN.get(cooldownKey);
+                if (cooldownUntil && Date.now() < cooldownUntil) {
+                    return null;
+                }
+            }
+
             try {
                 const result = await requestChatCompletion(apiKey, model, buildMessages(model), task);
                 LAST_WORKING_MODEL.set(workingModelKey, model);
+                // Clear any prior cooldown for this model since it just succeeded.
+                FAILED_MODEL_COOLDOWN.delete(`${config.id}:${normalized}`);
                 return result;
             } catch (error) {
                 lastError = error;
                 if (strictModel || !shouldTryNextModel(error)) {
                     throw error;
+                }
+                // Only put on cooldown for model/rate-limit errors, not for
+                // transient network hiccups. Auth/billing already threw above.
+                if (isModelError(error) || isRateLimitError(error) || error?.status === 502 || error?.status === 408) {
+                    FAILED_MODEL_COOLDOWN.set(`${config.id}:${normalized}`, Date.now() + FAILED_MODEL_COOLDOWN_MS);
                 }
                 return null;
             }

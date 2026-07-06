@@ -1,4 +1,4 @@
-import { getSettings, saveSettings, saveApiKey, getApiKeys } from './utils/storage.js';
+import { getSettings, saveSettings, saveApiKey, getApiKeys, deleteApiKey } from './utils/storage.js';
 import { LANGUAGES } from './utils/constants.js';
 import * as providerManager from './providers/provider-manager.js';
 
@@ -9,6 +9,7 @@ let modeOcr;
 let modeText;
 let apiKeyInput;
 let toggleApiKeyBtn;
+let deleteApiKeyBtn;
 let apiKeyStatus;
 let saveButton;
 let getApiKeyLink;
@@ -20,6 +21,29 @@ let apiKeys = {};
 
 const MODEL_CHECK_DELAY_MS = 1200;
 
+// Expected API key format hints per provider (warning only, not blocking)
+const API_KEY_FORMAT = {
+    '9router': { prefix: 'sk-', minLength: 10, hint: 'API key 9Router biasanya diawali "sk-".' },
+    'openrouter': { prefix: 'sk-or-', minLength: 20, hint: 'API key OpenRouter biasanya diawali "sk-or-".' },
+    'groq': { prefix: 'gsk_', minLength: 20, hint: 'API key Groq biasanya diawali "gsk_".' },
+    'huggingface': { prefix: 'hf_', minLength: 20, hint: 'HuggingFace token biasanya diawali "hf_".' },
+    'glm-cn': { minLength: 30, hint: 'API key GLM (bigmodel.cn) biasanya panjang & berformat "id.secret".' },
+    'glm-global': { minLength: 30, hint: 'API key Z.AI biasanya panjang & berformat "id.secret".' },
+    'sambanova': { minLength: 20, hint: 'API key SambaNova biasanya panjang lebih dari 20 karakter.' }
+};
+
+function validateApiKeyFormat(providerId, apiKey) {
+    const fmt = API_KEY_FORMAT[providerId];
+    if (!fmt || !apiKey) return { ok: true };
+    if (fmt.prefix && !apiKey.startsWith(fmt.prefix)) {
+        return { ok: false, message: fmt.hint };
+    }
+    if (fmt.minLength && apiKey.length < fmt.minLength) {
+        return { ok: false, message: `API key terlalu pendek. ${fmt.hint}` };
+    }
+    return { ok: true };
+}
+
 document.addEventListener('DOMContentLoaded', init);
 
 async function init() {
@@ -30,6 +54,7 @@ async function init() {
   modeText = document.getElementById('mode-text');
   apiKeyInput = document.getElementById('api-key-input');
   toggleApiKeyBtn = document.getElementById('toggle-api-key');
+  deleteApiKeyBtn = document.getElementById('delete-api-key');
   apiKeyStatus = document.getElementById('api-key-status');
   getApiKeyLink = document.getElementById('get-api-key-link');
   saveButton = document.getElementById('save-button');
@@ -107,6 +132,7 @@ function updateProviderInfo(providerId) {
 
   const savedKey = apiKeys[providerId] || '';
   apiKeyInput.value = savedKey;
+  updateDeleteButtonState(Boolean(savedKey));
 
   if (savedKey) {
     updateApiKeyStatus('API key tersimpan lokal. Klik Save bila Anda mengubahnya.', 'success');
@@ -114,6 +140,14 @@ function updateProviderInfo(providerId) {
     updateApiKeyStatus('', '');
     clearModelStatus();
   }
+}
+
+function updateDeleteButtonState(hasSavedKey) {
+  if (!deleteApiKeyBtn) return;
+  deleteApiKeyBtn.disabled = !hasSavedKey;
+  deleteApiKeyBtn.title = hasSavedKey
+    ? 'Hapus API key tersimpan untuk provider ini'
+    : 'Tidak ada API key tersimpan untuk provider ini';
 }
 
 function getCurrentApiKey() {
@@ -234,6 +268,8 @@ function setupEventListeners() {
     apiKeyInput.type = apiKeyInput.type === 'password' ? 'text' : 'password';
   });
 
+  deleteApiKeyBtn?.addEventListener('click', handleDeleteApiKey);
+
   apiKeyInput?.addEventListener('input', () => {
     if (apiKeyInput.value.trim()) {
       updateApiKeyStatus('API key terdeteksi. Menunggu pengecekan koneksi...', '');
@@ -255,6 +291,15 @@ async function handleSaveSettings() {
 
     const providerId = providerSelect.value;
     const apiKey = apiKeyInput.value.trim();
+
+    // Warn if key format looks wrong (does not block save)
+    if (apiKey) {
+      const formatCheck = validateApiKeyFormat(providerId, apiKey);
+      if (!formatCheck.ok) {
+        updateApiKeyStatus(formatCheck.message, 'warning');
+      }
+    }
+
     const newSettings = {
       ...currentSettings,
       targetLanguage: targetLanguageSelect.value,
@@ -270,6 +315,7 @@ async function handleSaveSettings() {
       await saveApiKey(providerId, apiKey);
       apiKeys[providerId] = apiKey;
     }
+    updateDeleteButtonState(Boolean(apiKeys[providerId]));
 
     currentSettings = newSettings;
     await checkAvailableModels();
@@ -280,6 +326,29 @@ async function handleSaveSettings() {
   } finally {
     saveButton.disabled = false;
     saveButton.textContent = 'Save Settings';
+  }
+}
+
+async function handleDeleteApiKey() {
+  const providerId = providerSelect.value;
+  if (!providerId) return;
+
+  const confirmed = confirm(`Hapus API key untuk ${providerManager.getProviderInfo(providerId)?.name || providerId}? Kamu perlu memasukkan ulang key untuk memakai provider ini.`);
+  if (!confirmed) return;
+
+  try {
+    deleteApiKeyBtn.disabled = true;
+    await deleteApiKey(providerId);
+    delete apiKeys[providerId];
+    apiKeyInput.value = '';
+    updateApiKeyStatus('API key dihapus.', 'warning');
+    clearModelStatus();
+    updateDeleteButtonState(false);
+    showToast('API key berhasil dihapus.', 'success');
+  } catch (error) {
+    console.error('Delete API key error:', error);
+    showToast(error.message || 'Gagal menghapus API key.', 'error');
+    updateDeleteButtonState(Boolean(apiKeys[providerId]));
   }
 }
 

@@ -8,7 +8,7 @@ const provider = createOpenAiCompatibleProvider({
     supportsVision: true,
     preferredModels: {
         text: ['glm-5', 'glm-4.7', 'glm-4.7-flash', 'glm-4.6', 'glm-4.5-air', 'glm-4.5'],
-        vision: ['glm-4.6v', 'glm-4.6v-flashx', 'glm-4.6v-flash', 'glm-4.5v']
+        vision: ['glm-4.6v', 'glm-4.6v-flashx', 'glm-4.6v-flash', 'glm-4.5v', 'glm-4v-flash', 'glm-4.1v-thinking-flash']
     },
     fallbackModels: [
         {
@@ -68,6 +68,30 @@ const provider = createOpenAiCompatibleProvider({
         {
             id: 'glm-4.6v',
             name: 'GLM 4.6V',
+            input_modalities: ['text', 'image'],
+            output_modalities: ['text']
+        },
+        {
+            id: 'glm-4v-flash',
+            name: 'GLM 4V Flash',
+            input_modalities: ['text', 'image'],
+            output_modalities: ['text']
+        },
+        {
+            id: 'glm-4.1v-thinking-flash',
+            name: 'GLM 4.1V Thinking Flash',
+            input_modalities: ['text', 'image'],
+            output_modalities: ['text']
+        },
+        {
+            id: 'glm-4v-plus',
+            name: 'GLM 4V Plus',
+            input_modalities: ['text', 'image'],
+            output_modalities: ['text']
+        },
+        {
+            id: 'glm-4v',
+            name: 'GLM 4V',
             input_modalities: ['text', 'image'],
             output_modalities: ['text']
         }

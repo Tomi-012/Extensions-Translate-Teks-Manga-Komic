@@ -156,7 +156,7 @@ select {
 
 input[type="password"],
 input[type="text"] {
-  padding-right: 44px;
+  padding-right: 80px;
 }
 
 select:hover,
@@ -183,7 +183,7 @@ input:focus {
 
 #toggle-api-key {
   position: absolute;
-  right: 8px;
+  right: 44px;
   top: 50%;
   transform: translateY(-50%);
   width: 32px;
@@ -202,6 +202,34 @@ input:focus {
 #toggle-api-key:hover {
   background: rgba(233, 213, 189, 0.44);
   color: var(--ink);
+}
+
+#delete-api-key {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 0.18s ease, color 0.18s ease, opacity 0.18s ease;
+}
+
+#delete-api-key:hover {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}
+
+#delete-api-key:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .toggles {

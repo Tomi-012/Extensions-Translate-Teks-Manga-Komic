@@ -4,10 +4,12 @@ import * as groq from './groq.js';
 import * as sambanova from './sambanova.js';
 import * as openrouter from './openrouter.js';
 import * as huggingface from './huggingface.js';
+import * as nineRouter from './9router.js';
 import { classifyProviderError } from './common.js';
 import { PROVIDERS } from '../utils/constants.js';
 
 const providerModules = {
+    '9router': nineRouter,
     'glm-cn': glmCn,
     'glm-global': glmGlobal,
     'groq': groq,
@@ -15,6 +17,19 @@ const providerModules = {
     'openrouter': openrouter,
     'huggingface': huggingface
 };
+
+// Cross-provider fallback priority for vision/OCR: fastest and most
+// reliable multimodal providers first. Used when the selected provider
+// exhausts all of its models.
+export const VISION_FALLBACK_ORDER = [
+    '9router',
+    'openrouter',
+    'glm-global',
+    'glm-cn',
+    'groq',
+    'sambanova',
+    'huggingface'
+];
 
 function getProviderModule(providerId) {
     const providerModule = providerModules[providerId];
@@ -31,24 +46,27 @@ function getProviderLabel(providerId) {
 function wrapProviderError(providerId, error, mode = 'text') {
     const providerLabel = getProviderLabel(providerId);
     const kind = classifyProviderError(error);
+    let wrapped;
 
     if (kind === 'auth') {
-        return new Error(`${providerLabel}: API key tidak valid atau tidak punya akses ke provider ini.`);
-    }
-    if (kind === 'billing') {
-        return new Error(`${providerLabel}: API key valid, tetapi kredit/saldo atau billing provider bermasalah.`);
-    }
-    if (kind === 'rate_limit') {
-        return new Error(`${providerLabel}: Rate limit tercapai atau kuota habis.`);
-    }
-    if (kind === 'model') {
+        wrapped = new Error(`${providerLabel}: API key tidak valid atau tidak punya akses ke provider ini.`);
+    } else if (kind === 'billing') {
+        wrapped = new Error(`${providerLabel}: API key valid, tetapi kredit/saldo atau billing provider bermasalah.`);
+    } else if (kind === 'rate_limit') {
+        wrapped = new Error(`${providerLabel}: Rate limit tercapai atau kuota habis.`);
+    } else if (kind === 'model') {
         if (mode === 'vision') {
-            return new Error(`${providerLabel}: Tidak menemukan model vision yang aktif untuk akun ini.`);
+            wrapped = new Error(`${providerLabel}: Tidak menemukan model vision yang aktif untuk akun ini.`);
+        } else {
+            wrapped = new Error(`${providerLabel}: Tidak menemukan model chat yang aktif untuk akun ini.`);
         }
-        return new Error(`${providerLabel}: Tidak menemukan model chat yang aktif untuk akun ini.`);
+    } else {
+        wrapped = new Error(`${providerLabel}: ${error.message}`);
     }
 
-    return new Error(`${providerLabel}: ${error.message}`);
+    wrapped.kind = kind;
+    wrapped.providerId = providerId;
+    return wrapped;
 }
 
 export function supportsVision(providerId) {

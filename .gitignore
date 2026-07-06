@@ -1,0 +1,14 @@
+# Reference / private project (do not push)
+Extensions-Mentari-Unpam-Mod-Final/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+
+# Node (future tooling)
+node_modules/
+npm-debug.log*
+yarn-error.log*

@@ -1,15 +1,16 @@
 // Screen Translator Pro - Background Service Worker
 // Version: Dynamic Model Selection + Improved Manga/Comic OCR
 
-import { getSettings, getApiKey } from './utils/storage.js';
+import { getSettings, getApiKey, getApiKeys } from './utils/storage.js';
 import { LANGUAGES } from './utils/constants.js';
 import * as providerManager from './providers/provider-manager.js';
+import { VISION_FALLBACK_ORDER } from './providers/provider-manager.js';
 
 const log = (...args) => console.log('[Background]', ...args);
 const logError = (...args) => console.error('[Background]', ...args);
-const OCR_MAX_IMAGE_DIMENSION = 1600;
-const OCR_MAX_IMAGE_BYTES = 2.4 * 1024 * 1024;
-const OCR_JPEG_QUALITY = 0.9;
+const OCR_MAX_IMAGE_DIMENSION = 2048; // Increased from 1600 for better manga detail
+const OCR_MAX_IMAGE_BYTES = 3.5 * 1024 * 1024; // Increased from 2.4MB
+const OCR_JPEG_QUALITY = 0.95; // Increased from 0.9 for sharper text
 
 log('Background service worker active (Provider Auto-Discovery Mode)');
 
@@ -112,53 +113,94 @@ async function processTranslation(data) {
 
     log(`Translating to ${langName} using ${provider}...`);
 
-    try {
-        const prompts = [
-            generateRecoveryMangaPrompt(langName),
-            generateMangaPrompt(langName)
-        ];
-        let textBlocks = [];
-        let lastRawContent = '';
+    // --- Build ordered provider list for cross-provider fallback ---
+    // Start with the selected provider, then try the others in priority order.
+    const allApiKeys = await getApiKeys();
+    const fallbackProviders = [
+        provider,
+        ...VISION_FALLBACK_ORDER.filter(p => p !== provider && allApiKeys[p])
+    ];
 
-        for (let index = 0; index < prompts.length; index += 1) {
-            const rawContent = await providerManager.vision(provider, screenshot.image, prompts[index], apiKey, 'auto');
-            lastRawContent = rawContent;
-            textBlocks = parseMangaOutput(rawContent);
+    const promptAttempts = [
+        generateRecoveryMangaPrompt(langName),
+        generateMangaPrompt(langName)
+    ];
 
-            if (textBlocks.length > 0) {
-                break;
-            }
+    const providerErrors = [];
 
-            if (looksLikeNoTextResponse(rawContent)) {
-                log(`OCR attempt ${index + 1} returned no readable text`);
-                break;
-            }
+    for (const currentProvider of fallbackProviders) {
+        const currentKey = currentProvider === provider ? apiKey : allApiKeys[currentProvider];
+        if (!currentKey) continue;
+        if (!providerManager.supportsVision(currentProvider)) continue;
 
-            if (index < prompts.length - 1) {
-                log(`OCR parse attempt ${index + 1} produced no valid blocks, retrying with alternate prompt`);
-            } else {
-                logError(`OCR parse attempt ${index + 1} produced no valid blocks`);
-            }
+        if (currentProvider !== provider) {
+            log(`Falling back to provider: ${currentProvider}`);
         }
 
-        if (!textBlocks || textBlocks.length === 0) {
-            if (looksLikeNoTextResponse(lastRawContent)) {
-                throw new Error('Model tidak menemukan teks pada gambar. Coba zoom panel manga yang ingin ditranslate.');
+        try {
+            let textBlocks = [];
+            let lastRawContent = '';
+
+            for (let index = 0; index < promptAttempts.length; index += 1) {
+                const rawContent = await providerManager.vision(
+                    currentProvider, screenshot.image, promptAttempts[index], currentKey, 'auto'
+                );
+                lastRawContent = rawContent;
+                textBlocks = parseMangaOutput(rawContent);
+
+                if (textBlocks.length > 0) {
+                    if (currentProvider !== provider) {
+                        log(`Cross-provider fallback succeeded with: ${currentProvider}`);
+                    }
+                    break;
+                }
+
+                if (looksLikeNoTextResponse(rawContent)) {
+                    log(`OCR attempt ${index + 1} (${currentProvider}) returned no readable text`);
+                    break;
+                }
+
+                if (index < promptAttempts.length - 1) {
+                    log(`OCR parse attempt ${index + 1} (${currentProvider}) produced no valid blocks, retrying with alternate prompt`);
+                } else {
+                    logError(`OCR parse attempt ${index + 1} (${currentProvider}) produced no valid blocks`);
+                }
             }
 
-            throw new Error('Respons model vision tidak dalam format yang bisa diproses. Coba provider lain atau ulangi sekali lagi.');
-        }
-        
-        // Return both text blocks and viewport info for accurate positioning
-        return {
-            textBlocks: textBlocks,
-            viewport: screenshot.viewport
-        };
+            if (!textBlocks || textBlocks.length === 0) {
+                if (looksLikeNoTextResponse(lastRawContent)) {
+                    throw new Error('Model tidak menemukan teks pada gambar. Coba zoom panel manga yang ingin ditranslate.');
+                }
+                throw new Error('Respons model vision tidak dalam format yang bisa diproses. Coba provider lain atau ulangi sekali lagi.');
+            }
 
-    } catch (e) {
-        logError('API Call Failed:', e);
-        throw e;
+            return {
+                textBlocks: textBlocks,
+                viewport: screenshot.viewport
+            };
+
+        } catch (e) {
+            // Don't fallback to another provider if there's no text in the image,
+            // or if the key is auth/billing blocked on this provider.
+            if (e.message && e.message.includes('tidak menemukan teks')) {
+                throw e;
+            }
+            if (e.kind === 'auth' || e.kind === 'billing') {
+                if (currentProvider === provider) {
+                    logError(`Primary provider auth/billing error, not falling back:`, e.message);
+                    throw e;
+                }
+            }
+            logError(`Provider ${currentProvider} failed:`, e.message);
+            providerErrors.push(`${currentProvider}: ${e.message}`);
+        }
     }
+
+    // All providers exhausted
+    const errorSummary = providerErrors.length > 1
+        ? `Semua provider gagal:\n${providerErrors.join('\n')}`
+        : providerErrors[0] || 'Translate gambar gagal.';
+    throw new Error(errorSummary);
 }
 
 async function optimizeScreenshotForOcr(dataUrl) {
@@ -236,28 +278,43 @@ async function blobToDataUrl(blob) {
  * Generate optimized prompt for manga/comic text detection and translation
  */
 function generateMangaPrompt(targetLang) {
-    return `You are analyzing a manga/comic page screenshot and must place translated overlays exactly over the ORIGINAL PRINTED TEXT areas.
+    return `You are an expert manga/comic translator. You are analyzing a screenshot of a manga/comic page that will be cropped to the VISIBLE VIEWPORT.
 
-TASK:
-- Detect every visible speech bubble, narration box, caption, or sound-effect text region.
-- Translate the original text into ${targetLang}.
-- For speech bubbles and narration/caption boxes, return the FULL visible bubble or caption region that contains the text.
-- For floating sound effects with no bubble, return a tight text box around the sound effect.
-- The returned region should match the original manga bubble or caption size as closely as possible.
-- Preserve the original reading layout as much as possible: similar width, line wrapping, and alignment.
-- Preserve the original text block proportion. Do not widen a narrow/tall text block into a wide horizontal box.
-- If the original text block is narrow and tall, keep the returned region narrow and tall.
-- If the original text block is wide and short, keep the returned region wide and short.
-- If the bubble is oval or irregular, return the full readable bubble area, not only the inner text cluster.
-- If the text is a floating sound effect with no bubble, return a tight text box and set shape to "sfx".
+CRITICAL TASK: Detect and translate EVERY SINGLE piece of text visible in the image.
 
-COORDINATES:
-- x, y, width, height are percentages relative to the visible screenshot area.
-- x and y are the top-left corner of the returned region.
-- width and height are the size of the returned region.
-- Keep all values between 0 and 100.
+REQUIRED - You MUST find ALL of these text types:
+- All speech bubbles (round, oval, rectangular, cloud-shaped, thought bubbles)
+- All narration/caption boxes (usually at top/bottom/sides of panel)
+- All sound effects / SFX (large stylized text)
+- All character voiceovers, inner monologues
+- All chapter titles, page headers, footers
+- All small side-text, signs, banners, writing on objects
+- Any other visible text, no matter how small
 
-OUTPUT FORMAT (JSON array only):
+DO NOT SKIP OR MERGE any text regions. Every distinct bubble/box is a SEPARATE entry.
+
+COORDINATE SYSTEM - EXTREMELY IMPORTANT:
+- x, y, width, height are PERCENTAGES (0 to 100) of the VISIBLE screenshot area.
+- (0,0) is the TOP-LEFT corner of the screenshot.
+- (100,100) is the BOTTOM-RIGHT corner.
+- x,y = TOP-LEFT corner of the bubble's bounding box.
+- width,height = full size of the bubble's bounding box.
+- The bounding box MUST cover the ENTIRE original bubble/container, including:
+  * The full ellipse/oval of an oval bubble (not just the text inside)
+  * The full rectangle of a caption box
+  * The full visual extent of an SFX
+- BE GENEROUS with box size: better slightly too big than too small.
+- Coordinates must be PRECISE — the overlay will be placed EXACTLY at these coordinates.
+
+TRANSLATION RULES:
+- Translate into ${targetLang} naturally and idiomatically.
+- Keep translations concise to fit in the bubble.
+- Preserve tone, emotion, and register.
+- For SFX, use onomatopoeia appropriate for ${targetLang}.
+
+OUTPUT FORMAT:
+Return ONLY a valid JSON array. No markdown, no code fences, no explanation.
+
 [
   {
     "x": 25.5,
@@ -269,49 +326,41 @@ OUTPUT FORMAT (JSON array only):
     "line_count": 4,
     "chars_per_line": 7,
     "font_scale": 0.72,
-    "original": "Hello",
-    "translation": "${targetLang}"
+    "original": "original text here",
+    "translation": "translated text here"
   }
 ]
 
-RULES:
-- Return JSON array only.
-- Include every visible text region.
-- Use the original bubble/caption area for bubble text, or a tight box for floating sound effects.
-- line_count should estimate how many visible lines the original printed text uses.
-- chars_per_line should estimate the average number of visible characters per line in the original printed text.
-- font_scale should be a number between 0.35 and 1.0 that estimates the original text size relative to the returned box height.
-- No markdown and no explanation.`;
+shape values: "bubble" | "box" | "sfx" | "thought"
+align values: "center" | "left" | "right"
+
+REMEMBER: Return EVERY visible text region. Missing text = failed task.`;
 }
 
 function generateRecoveryMangaPrompt(targetLang) {
-    return `OCR the visible comic or manga text and translate it to ${targetLang}.
+    return `OCR and translate ALL visible text in this manga/comic image to ${targetLang}.
 
-Return ONLY a valid JSON array.
-Start with [ and end with ].
-If there is no visible text, return [].
+Return ONLY a valid JSON array. Start with [ and end with ]. No markdown.
 
-Each array item only needs these required keys:
+Include EVERY text region you can see — bubbles, captions, SFX, titles, signs.
+
+Each item:
 {
   "x": 12.3,
   "y": 45.6,
   "width": 9.8,
   "height": 7.2,
+  "original": "original text",
   "translation": "translated text"
 }
 
-Optional keys if you can estimate them:
-"original", "shape", "align", "line_count", "chars_per_line", "font_scale"
-
-Rules:
-- x, y, width, height are percentages from 0 to 100.
-- For bubble or caption text, return the full visible bubble/caption area.
-- For floating sound effects, return a tight box around the text itself.
-- If unsure, still estimate a usable rectangle instead of omitting coordinates.
-- Do not wrap the array in another object.
-- No markdown.
-- No explanation.
-- No extra text before or after the JSON array.`;
+CRITICAL:
+- x, y, width, height are PERCENTAGES (0-100) of the image.
+- (0,0) = top-left, (100,100) = bottom-right of the visible screenshot.
+- x,y is the TOP-LEFT corner of the FULL bubble/box area.
+- width,height must cover the ENTIRE bubble/container, not just the text glyphs.
+- Return EVERY visible text region as a separate entry.
+- If no text exists, return [].`;
 }
 
 function cleanModelOutput(text) {
@@ -349,6 +398,69 @@ function tryParseJsonCandidate(candidate) {
             return JSON.parse(JSON.parse(candidate));
         } catch {
             return null;
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Attempt to repair a JSON array that was truncated by max_tokens limit.
+ * Strategy: find the last complete object inside the array and close it.
+ */
+function repairTruncatedJsonArray(text) {
+    let normalized = String(text || '').trim();
+
+    // Strip code fences / leading "json"
+    normalized = normalized
+        .replace(/```json\s*/gi, '')
+        .replace(/```\s*/g, '')
+        .replace(/^\s*json\s*/i, '')
+        .trim();
+
+    if (!normalized.startsWith('[')) {
+        return null;
+    }
+
+    // Already valid? no repair needed
+    try {
+        const parsed = JSON.parse(normalized);
+        if (Array.isArray(parsed)) return parsed;
+    } catch {
+        // continue to repair
+    }
+
+    // Find the last complete "}" that closes an object in the array.
+    // We walk backward to find the last '}' that is followed only by
+    // whitespace / comma / partial next object.
+    let lastCompleteEnd = -1;
+    let inString = false;
+    let escaped = false;
+    let depth = 0;
+
+    for (let i = 0; i < normalized.length; i += 1) {
+        const ch = normalized[i];
+        if (inString) {
+            if (escaped) escaped = false;
+            else if (ch === '\\') escaped = true;
+            else if (ch === '"') inString = false;
+            continue;
+        }
+        if (ch === '"') { inString = true; continue; }
+        if (ch === '{') depth += 1;
+        else if (ch === '}') {
+            depth -= 1;
+            if (depth === 0) lastCompleteEnd = i;
+        }
+    }
+
+    if (lastCompleteEnd > 0) {
+        const truncated = normalized.slice(0, lastCompleteEnd + 1) + ']';
+        try {
+            const parsed = JSON.parse(truncated);
+            if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        } catch {
+            // fall through
         }
     }
 
@@ -892,7 +1004,17 @@ function parseMangaOutput(text) {
     log('Raw AI response preview:', text.substring(0, 300));
 
     try {
-        const arr = extractJsonBlocks(text);
+        let arr = extractJsonBlocks(text);
+
+        // Fallback: response was truncated by max_tokens. Try to recover
+        // the complete objects that were returned before truncation.
+        if (!Array.isArray(arr) || arr.length === 0) {
+            const repaired = repairTruncatedJsonArray(text);
+            if (repaired && repaired.length > 0) {
+                log(`Recovered ${repaired.length} blocks from truncated JSON response`);
+                arr = repaired;
+            }
+        }
 
         if (!Array.isArray(arr)) {
             logError('No structured OCR JSON found in response');
