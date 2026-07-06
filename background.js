@@ -356,14 +356,12 @@ COORDINATE SYSTEM - EXTREMELY IMPORTANT:
 - width,height = size of the bubble's bounding box.
 
 BOX SIZE RULES - CRITICAL:
-- Return the bounding box that EXACTLY MATCHES the original manga bubble/container.
-- For speech bubbles: return the full bubble outline (the visible oval/round/cloud shape).
-- For caption/narration boxes: return the full panel/box rectangle.
-- For SFX: return the full visual extent of the sound-effect text.
-- The box MUST match the ORIGINAL bubble size as precisely as possible.
-- DO NOT make the box larger than the original bubble.
-- DO NOT make the box smaller than the original text area.
-- Match the original 1:1 — same position, same width, same height as the source.
+- Return a TIGHT bounding box around the VISIBLE TEXT, NOT the entire bubble shape.
+- The box should match the SIZE OF THE TEXT, not the size of the bubble container.
+- If the bubble has lots of empty space around the text, return a smaller box that just covers the text.
+- If the text is short (e.g. "Yes!"), return a SMALL box, NOT a big one.
+- NEVER return a box that is larger than the original text region.
+- The box size MUST be proportional to the amount of text it contains.
 - Coordinates must be PRECISE — the overlay will be placed EXACTLY at these coordinates.
 
 TRANSLATION RULES:
@@ -417,10 +415,10 @@ Each item:
 CRITICAL:
 - x, y, width, height are PERCENTAGES (0-100) of the image.
 - (0,0) = top-left, (100,100) = bottom-right of the visible screenshot.
-- x,y is the TOP-LEFT corner of the bubble/box area.
-- width,height MUST EXACTLY MATCH the original manga bubble/container size.
-- DO NOT return a box larger than the original bubble.
-- Match the original 1:1 — same position, same width, same height.
+- x,y is the TOP-LEFT corner of the text bounding box.
+- width,height must be a TIGHT box around the TEXT itself (NOT the full bubble shape).
+- If text is short, return a SMALL box. Box size must match the text amount.
+- NEVER return a box larger than the original text region.
 - Return EVERY visible text region as a separate entry.
 - If no text exists, return [].`;
 }

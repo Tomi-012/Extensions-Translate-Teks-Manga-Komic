@@ -20,6 +20,10 @@
     let isOverlayVisible = false;
     let currentOverlays = [];
 
+    // Minimum bubble dimensions (in CSS pixels) used when auto-shrinking.
+    const MIN_BOX_W = 20;
+    const MIN_BOX_H = 16;
+
     // Drag state
     let isDragging = false;
     let dragOffset = { x: 0, y: 0 };
@@ -417,12 +421,15 @@
 
         log(`Displaying ${textBlocks.length} overlays on ${vw}x${vh} viewport (capture-time)`);
 
-        // Render bubbles EXACTLY as the model returned them — no overlap
-        // resolution, no resizing. The bubble size & shape must stay 100%
-        // faithful to the source image. (Anti-overlap was removed because
-        // shrinking boxes changed the aspect ratio and made bubbles look
-        // stretched.)
-        textBlocks.forEach((block, i) => {
+        // Resolve overlapping bubbles BEFORE rendering so no overlay hides
+        // the text of a neighbouring bubble. We shrink/shift in percentage
+        // space so the result stays faithful to the original layout.
+        const resolvedBlocks = resolveOverlaps(textBlocks);
+        if (resolvedBlocks.length !== textBlocks.length) {
+            log(`Anti-overlap resolved ${textBlocks.length - resolvedBlocks.length} collision(s)`);
+        }
+
+        resolvedBlocks.forEach((block, i) => {
             const overlay = createMangaOverlay(block, i, vw, vh);
             if (overlay) {
                 overlayContainer.appendChild(overlay);
@@ -431,6 +438,87 @@
         });
 
         log('All overlays created successfully');
+    }
+
+    /**
+     * Resolve bounding-box overlaps between bubbles by shrinking each
+     * colliding pair along the axis of their intersection. The bubbles stay
+     * in place (anchored to their original center) so the layout remains
+     * faithful to the source image, but they no longer visually hide each
+     * other's text.
+     *
+     * Operates in percentage coordinates (0-100) so it is viewport-independent.
+     */
+    function resolveOverlaps(blocks) {
+        if (!blocks || blocks.length < 2) return blocks;
+
+        // Work on a mutable copy with normalized {x,y,w,h} floats.
+        const rects = blocks.map(b => ({
+            x: Number(b.x) || 0,
+            y: Number(b.y) || 0,
+            w: Number(b.width) || 0,
+            h: Number(b.height) || 0,
+            source: b
+        }));
+
+        const minGap = 0.4; // % gap to enforce between bubbles
+        let iterations = 0;
+        const maxIterations = rects.length * 2;
+
+        let collisionFound = true;
+        while (collisionFound && iterations < maxIterations) {
+            collisionFound = false;
+            iterations++;
+
+            for (let i = 0; i < rects.length; i += 1) {
+                for (let j = i + 1; j < rects.length; j += 1) {
+                    const a = rects[i];
+                    const b = rects[j];
+
+                    const overlapX = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+                    const overlapY = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+
+                    if (overlapX <= 0 || overlapY <= 0) continue; // no collision
+                    collisionFound = true;
+
+                    // Resolve along the axis with the SMALLEST overlap, so we
+                    // disturb the original layout as little as possible.
+                    if (overlapX < overlapY) {
+                        // Horizontal separation: shrink widths.
+                        const total = overlapX + minGap;
+                        const aShrink = total / 2;
+                        const bShrink = total / 2;
+
+                        // Anchor each rect to its center so it shrinks symmetrically.
+                        const aCx = a.x + a.w / 2;
+                        const bCx = b.x + b.w / 2;
+                        a.w = Math.max(3, a.w - aShrink);
+                        b.w = Math.max(3, b.w - bShrink);
+                        a.x = aCx - a.w / 2;
+                        b.x = bCx - b.w / 2;
+                    } else {
+                        // Vertical separation: shrink heights.
+                        const total = overlapY + minGap;
+                        const aShrink = total / 2;
+                        const bShrink = total / 2;
+
+                        const aCy = a.y + a.h / 2;
+                        const bCy = b.y + b.h / 2;
+                        a.h = Math.max(2, a.h - aShrink);
+                        b.h = Math.max(2, b.h - bShrink);
+                        a.y = aCy - a.h / 2;
+                        b.y = bCy - b.h / 2;
+                    }
+                }
+            }
+        }
+
+        // Clamp to viewport bounds and return merged objects.
+        return rects.map(r => {
+            const x = Math.max(0, Math.min(100 - r.w, r.x));
+            const y = Math.max(0, Math.min(100 - r.h, r.y));
+            return { ...r.source, x, y, width: r.w, height: r.h };
+        });
     }
 
     /**
@@ -466,6 +554,45 @@
             }
         } catch (e) {
             // Non-fatal: keep whatever font was set initially.
+        }
+    }
+
+    /**
+     * Shrink the BOX itself to fit the text content, while keeping the
+     * box anchored at its original center. This prevents the situation
+     * where the model returns an oversized bubble for a tiny translation
+     * (e.g. "Halo!" rendered in a 200px box). The box collapses to just
+     * a little larger than the rendered text.
+     */
+    function shrinkBoxToContent(overlay, originalLeft, originalTop) {
+        try {
+            const origW = overlay.clientWidth;
+            const origH = overlay.clientHeight;
+            if (!origW || !origH) return;
+
+            const pad = parseFloat(overlay.style.padding) || 4;
+            // Required space: rendered text size + padding on both sides.
+            const needW = overlay.scrollWidth + (pad * 2);
+            const needH = overlay.scrollHeight + (pad * 2);
+
+            // Only shrink; never grow beyond the model-provided box.
+            const newW = Math.max(MIN_BOX_W, Math.min(origW, needW));
+            const newH = Math.max(MIN_BOX_H, Math.min(origH, needH));
+
+            if (newW === origW && newH === origH) return; // nothing to do
+
+            // Re-anchor to the original center so the bubble stays in place.
+            const centerX = originalLeft + (origW / 2);
+            const centerY = originalTop + (origH / 2);
+            const newLeft = centerX - (newW / 2);
+            const newTop = centerY - (newH / 2);
+
+            overlay.style.width = `${newW.toFixed(1)}px`;
+            overlay.style.height = `${newH.toFixed(1)}px`;
+            overlay.style.left = `${newLeft.toFixed(1)}px`;
+            overlay.style.top = `${newTop.toFixed(1)}px`;
+        } catch (e) {
+            // Non-fatal: keep original box dimensions.
         }
     }
 
@@ -590,15 +717,17 @@
         transition: transform 0.15s ease, box-shadow 0.15s ease !important;
       `;
 
-            // Set text content directly. Flexbox above handles centering,
-            // and the fixed width/height guarantee the bubble never stretches.
+            // Set text content
             overlay.textContent = translation;
 
-            // Auto-fit font size inside the bubble (font shrinks to fit box).
-            // We do NOT shrink the box itself — the bubble keeps the exact size
-            // and shape returned by the model, so it stays 100% faithful to
-            // the original manga bubble.
-            requestAnimationFrame(() => fitTextToBox(overlay));
+            // Auto-fit font + auto-shrink box to content. The font first
+            // shrinks to fit the model-provided box, then the BOX itself
+            // shrinks down to just cover the rendered text (anchored at its
+            // original center so the bubble stays in place).
+            requestAnimationFrame(() => {
+                fitTextToBox(overlay);
+                shrinkBoxToContent(overlay, left, top);
+            });
 
             // Store original for tooltip
             if (block.original) {
