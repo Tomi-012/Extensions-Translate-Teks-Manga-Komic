@@ -176,7 +176,19 @@ async function processTranslation(data) {
         generateMangaPrompt(langName)
     ];
 
+    // Minimum block count to consider an OCR result "acceptable" on the
+    // first hit. If the model returns fewer blocks than this (but did NOT
+    // explicitly say "no text"), we keep trying the next prompt / next
+    // provider before giving up — this fixes the "only 1-2 bubbles show
+    // up" bug where a timeout/truncation produced a partial result that
+    // was prematurely accepted.
+    const MIN_BLOCKS_FOR_ACCEPT = 3;
+
     const providerErrors = [];
+    // Track the best (most complete) partial result across all attempts.
+    // We only fall back to it if EVERY prompt/provider fails to reach the
+    // threshold, so the user still sees something instead of nothing.
+    let bestPartial = null;
 
     for (const currentProvider of fallbackProviders) {
         const currentKey = currentProvider === provider ? apiKey : allApiKeys[currentProvider];
@@ -200,39 +212,70 @@ async function processTranslation(data) {
                 parseMeta = parseMangaOutput(rawContent);
                 textBlocks = parseMeta.blocks || [];
 
-                if (textBlocks.length > 0) {
+                // Track the most complete partial result seen so far.
+                if (textBlocks.length > (bestPartial?.textBlocks.length || 0)) {
+                    bestPartial = {
+                        textBlocks,
+                        viewport: screenshot.viewport,
+                        wasTruncated: parseMeta?.wasTruncated === true
+                    };
+                }
+
+                // If model explicitly says "no text", stop trying entirely.
+                if (textBlocks.length === 0 && looksLikeNoTextResponse(rawContent)) {
+                    log(`OCR attempt ${index + 1} (${currentProvider}) returned no readable text`);
+                    throw new Error('Model tidak menemukan teks pada gambar. Coba zoom panel manga yang ingin ditranslate.');
+                }
+
+                // Accept the result if it reaches the threshold OR if we've
+                // exhausted all prompts for this provider and have at least
+                // something. Below-threshold results fall through to the next
+                // prompt attempt (and eventually the next provider).
+                if (textBlocks.length >= MIN_BLOCKS_FOR_ACCEPT) {
                     if (currentProvider !== provider) {
-                        log(`Cross-provider fallback succeeded with: ${currentProvider}`);
+                        log(`Cross-provider fallback succeeded with: ${currentProvider} (${textBlocks.length} blocks)`);
+                    } else {
+                        log(`OCR accepted: ${textBlocks.length} blocks (threshold ${MIN_BLOCKS_FOR_ACCEPT})`);
                     }
                     break;
                 }
 
-                if (looksLikeNoTextResponse(rawContent)) {
-                    log(`OCR attempt ${index + 1} (${currentProvider}) returned no readable text`);
-                    break;
+                if (textBlocks.length > 0) {
+                    log(`OCR partial (${textBlocks.length} < ${MIN_BLOCKS_FOR_ACCEPT}), trying next prompt/provider for more`);
                 }
 
                 if (index < promptAttempts.length - 1) {
-                    log(`OCR parse attempt ${index + 1} (${currentProvider}) produced no valid blocks, retrying with alternate prompt`);
+                    log(`OCR parse attempt ${index + 1} (${currentProvider}) produced ${textBlocks.length} blocks, retrying with alternate prompt`);
                 } else {
-                    logError(`OCR parse attempt ${index + 1} (${currentProvider}) produced no valid blocks`);
+                    logError(`OCR parse attempt ${index + 1} (${currentProvider}) produced ${textBlocks.length} blocks`);
                 }
             }
 
-            if (!textBlocks || textBlocks.length === 0) {
-                if (looksLikeNoTextResponse(lastRawContent)) {
-                    throw new Error('Model tidak menemukan teks pada gambar. Coba zoom panel manga yang ingin ditranslate.');
+            // Accept this provider's result if it reached the threshold, OR
+            // if it's the last provider (use whatever we have rather than
+            // showing nothing).
+            const isLastProvider = currentProvider === fallbackProviders[fallbackProviders.length - 1];
+            if (textBlocks.length >= MIN_BLOCKS_FOR_ACCEPT || (textBlocks.length > 0 && isLastProvider)) {
+                const result = {
+                    textBlocks: textBlocks,
+                    viewport: screenshot.viewport,
+                    wasTruncated: parseMeta?.wasTruncated === true
+                };
+
+                // BUG FIX: Only cache high-quality, complete results. Caching
+                // truncated/partial results caused the "only 1-2 bubbles,
+                // retry doesn't help" bug because the cache returned the
+                // same bad result forever.
+                if (!result.wasTruncated && textBlocks.length >= MIN_BLOCKS_FOR_ACCEPT) {
+                    setCachedOcrResult(screenshot.image, targetLang, result);
+                } else {
+                    log(`Skipping cache: result is partial/truncated (${textBlocks.length} blocks, wasTruncated=${result.wasTruncated})`);
                 }
-                throw new Error('Respons model vision tidak dalam format yang bisa diproses. Coba provider lain atau ulangi sekali lagi.');
+                return result;
             }
 
-            const result = {
-                textBlocks: textBlocks,
-                viewport: screenshot.viewport,
-                wasTruncated: parseMeta?.wasTruncated === true
-            };
-            setCachedOcrResult(screenshot.image, targetLang, result);
-            return result;
+            // Below threshold and not last provider -> continue to next provider
+            log(`Provider ${currentProvider} returned only ${textBlocks.length} blocks, trying next provider`);
 
         } catch (e) {
             // Don't fallback to another provider if there's no text in the image,
@@ -251,7 +294,17 @@ async function processTranslation(data) {
         }
     }
 
-    // All providers exhausted
+    // All providers exhausted. If we collected any partial result along
+    // the way, return it rather than showing nothing — the user can
+    // always click the FAB again to retry for a fuller result (and since
+    // partial/truncated results are never cached, retry will actually
+    // hit the model again).
+    if (bestPartial && bestPartial.textBlocks.length > 0) {
+        log(`All providers fell below threshold; returning best partial: ${bestPartial.textBlocks.length} blocks`);
+        return bestPartial;
+    }
+
+    // All providers exhausted with no usable result
     const errorSummary = providerErrors.length > 1
         ? `Semua provider gagal:\n${providerErrors.join('\n')}`
         : providerErrors[0] || 'Translate gambar gagal.';

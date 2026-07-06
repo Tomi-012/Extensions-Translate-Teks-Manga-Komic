@@ -9,7 +9,11 @@ const FAILED_MODEL_COOLDOWN = new Map();
 const FAILED_MODEL_COOLDOWN_MS = 60 * 1000;       // light quota / model errors
 const FAILED_MODEL_COOLDOWN_HEAVY_MS = 90 * 1000; // 429 / overload / throttle
 const DEFAULT_TEXT_MAX_TOKENS = 4096;
-const DEFAULT_VISION_MAX_TOKENS = 4096;
+// Vision OCR for manga returns one JSON object per bubble. Manga pages often
+// have 8-15+ bubbles, and CJK text tokenizes 1 char = ~2-3 tokens. 4096 was
+// truncating responses mid-array (causing "only 1-2 bubbles show up").
+// 8000 comfortably fits ~25 bubbles of translated JSON.
+const DEFAULT_VISION_MAX_TOKENS = 8000;
 const DEFAULT_TEXT_TIMEOUT_MS = 30000;
 const DEFAULT_VISION_TIMEOUT_MS = 120000;
 const VISION_SYSTEM_PROMPT = 'You are a strict OCR translation engine. Follow the requested schema exactly and return only compact valid JSON with no markdown or explanation.';
@@ -567,13 +571,17 @@ export function createOpenAiCompatibleProvider(config) {
         // Adaptive timeout: fast models (flash/mini/lite) get a shorter
         // budget so a slow response fails fast and the fallback chain can
         // move on quickly. Heavy/reasoning models keep the full budget.
+        // NOTE: vision OCR of a manga page with many bubbles realistically
+        // takes 25-45s even on fast models, so the fast-model cap is 60s
+        // (was 30s — that was aborting legitimate in-progress responses and
+        // causing the "sometimes works, sometimes empty" bug).
         const baseTimeout = task === 'vision'
             ? (config.visionTimeoutMs || DEFAULT_VISION_TIMEOUT_MS)
             : (config.requestTimeoutMs || DEFAULT_TEXT_TIMEOUT_MS);
         const modelCorpus = normalizeToken(model);
         const isFastModel = /flash|mini|lite|haiku|turbo|air|scout|instant|flashx/.test(modelCorpus);
         const timeoutMs = (task === 'vision' && isFastModel)
-            ? Math.min(baseTimeout, 30000) // cap fast vision models at 30s
+            ? Math.min(baseTimeout, 60000) // cap fast vision models at 60s
             : baseTimeout;
 
         if (!chatEndpoints.length) {
