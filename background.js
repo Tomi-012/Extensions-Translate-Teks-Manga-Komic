@@ -12,6 +12,12 @@ const OCR_MAX_IMAGE_DIMENSION = 2048; // Increased from 1600 for better manga de
 const OCR_MAX_IMAGE_BYTES = 3.5 * 1024 * 1024; // Increased from 2.4MB
 const OCR_JPEG_QUALITY = 0.95; // Increased from 0.9 for sharper text
 
+// In-memory cache of recent screenshot translations, keyed by a hash of
+// the optimized image data + target language. Avoids paying for the same
+// vision call twice when the user clicks FAB again on the same panel.
+const OCR_RESULT_CACHE = new Map();
+const OCR_RESULT_CACHE_MAX = 12;
+
 log('Background service worker active (Provider Auto-Discovery Mode)');
 
 function respondWith(sendResponse, work) {
@@ -58,6 +64,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     }
 
+    // No-op keepalive ping from content script to keep the SW alive
+    // during long vision requests (defensive; MV3 also auto-extends
+    // while a message is pending).
+    if (action === 'keepalive') {
+        sendResponse({ success: true });
+        return false;
+    }
+
     return false;
 });
 
@@ -96,9 +110,45 @@ async function captureScreen() {
     }
 }
 
+// Fast non-crypto hash for cache keying (djb2 variant). Good enough to
+// detect "same screenshot" without a heavy SHA computation in the SW.
+function hashString(str) {
+    let hash = 5381;
+    const len = str.length;
+    // Sample the string to keep hashing cheap for large data URLs.
+    const step = Math.max(1, Math.floor(len / 4096));
+    for (let i = 0; i < len; i += step) {
+        hash = ((hash << 5) + hash) + str.charCodeAt(i);
+        hash |= 0; // force to int32
+    }
+    return `${len}:${(hash >>> 0).toString(36)}`;
+}
+
+function getCachedOcrResult(imageDataUrl, targetLang) {
+    const key = `${hashString(imageDataUrl)}:${targetLang}`;
+    return OCR_RESULT_CACHE.get(key) || null;
+}
+
+function setCachedOcrResult(imageDataUrl, targetLang, result) {
+    const key = `${hashString(imageDataUrl)}:${targetLang}`;
+    // Evict oldest entry if we're full (Map preserves insertion order).
+    if (OCR_RESULT_CACHE.size >= OCR_RESULT_CACHE_MAX) {
+        const firstKey = OCR_RESULT_CACHE.keys().next().value;
+        OCR_RESULT_CACHE.delete(firstKey);
+    }
+    OCR_RESULT_CACHE.set(key, result);
+}
+
 async function processTranslation(data) {
     const { screenshot, targetLang, provider } = data;
     if (!screenshot || !screenshot.image) throw new Error('No screenshot');
+
+    // --- Cache lookup: same image + same lang = instant result ---
+    const cached = getCachedOcrResult(screenshot.image, targetLang);
+    if (cached) {
+        log('OCR cache hit — returning cached translation');
+        return cached;
+    }
 
     const apiKey = await getApiKey(provider);
     if (!apiKey) throw new Error(`API Key untuk ${provider} kosong. Cek pengaturan.`);
@@ -140,13 +190,15 @@ async function processTranslation(data) {
         try {
             let textBlocks = [];
             let lastRawContent = '';
+            let parseMeta = null;
 
             for (let index = 0; index < promptAttempts.length; index += 1) {
                 const rawContent = await providerManager.vision(
                     currentProvider, screenshot.image, promptAttempts[index], currentKey, 'auto'
                 );
                 lastRawContent = rawContent;
-                textBlocks = parseMangaOutput(rawContent);
+                parseMeta = parseMangaOutput(rawContent);
+                textBlocks = parseMeta.blocks || [];
 
                 if (textBlocks.length > 0) {
                     if (currentProvider !== provider) {
@@ -174,10 +226,13 @@ async function processTranslation(data) {
                 throw new Error('Respons model vision tidak dalam format yang bisa diproses. Coba provider lain atau ulangi sekali lagi.');
             }
 
-            return {
+            const result = {
                 textBlocks: textBlocks,
-                viewport: screenshot.viewport
+                viewport: screenshot.viewport,
+                wasTruncated: parseMeta?.wasTruncated === true
             };
+            setCachedOcrResult(screenshot.image, targetLang, result);
+            return result;
 
         } catch (e) {
             // Don't fallback to another provider if there's no text in the image,
@@ -298,12 +353,17 @@ COORDINATE SYSTEM - EXTREMELY IMPORTANT:
 - (0,0) is the TOP-LEFT corner of the screenshot.
 - (100,100) is the BOTTOM-RIGHT corner.
 - x,y = TOP-LEFT corner of the bubble's bounding box.
-- width,height = full size of the bubble's bounding box.
-- The bounding box MUST cover the ENTIRE original bubble/container, including:
-  * The full ellipse/oval of an oval bubble (not just the text inside)
-  * The full rectangle of a caption box
-  * The full visual extent of an SFX
-- BE GENEROUS with box size: better slightly too big than too small.
+- width,height = size of the bubble's bounding box.
+
+BOX SIZE RULES - CRITICAL:
+- Return the bounding box that EXACTLY MATCHES the original manga bubble/container.
+- For speech bubbles: return the full bubble outline (the visible oval/round/cloud shape).
+- For caption/narration boxes: return the full panel/box rectangle.
+- For SFX: return the full visual extent of the sound-effect text.
+- The box MUST match the ORIGINAL bubble size as precisely as possible.
+- DO NOT make the box larger than the original bubble.
+- DO NOT make the box smaller than the original text area.
+- Match the original 1:1 — same position, same width, same height as the source.
 - Coordinates must be PRECISE — the overlay will be placed EXACTLY at these coordinates.
 
 TRANSLATION RULES:
@@ -357,8 +417,10 @@ Each item:
 CRITICAL:
 - x, y, width, height are PERCENTAGES (0-100) of the image.
 - (0,0) = top-left, (100,100) = bottom-right of the visible screenshot.
-- x,y is the TOP-LEFT corner of the FULL bubble/box area.
-- width,height must cover the ENTIRE bubble/container, not just the text glyphs.
+- x,y is the TOP-LEFT corner of the bubble/box area.
+- width,height MUST EXACTLY MATCH the original manga bubble/container size.
+- DO NOT return a box larger than the original bubble.
+- Match the original 1:1 — same position, same width, same height.
 - Return EVERY visible text region as a separate entry.
 - If no text exists, return [].`;
 }
@@ -992,12 +1054,14 @@ function clampInt(value, min, max) {
 }
 
 /**
- * Parse manga/comic OCR output with robust error handling
+ * Parse manga/comic OCR output with robust error handling.
+ * Returns an object: { blocks, wasTruncated, rawCount } so callers can
+ * detect suspiciously short responses and retry if needed.
  */
 function parseMangaOutput(text) {
     if (!text) {
         logError('Empty response from AI');
-        return [];
+        return { blocks: [], wasTruncated: false, rawCount: 0 };
     }
 
     log('Raw AI response length:', text.length);
@@ -1005,6 +1069,7 @@ function parseMangaOutput(text) {
 
     try {
         let arr = extractJsonBlocks(text);
+        let wasTruncated = false;
 
         // Fallback: response was truncated by max_tokens. Try to recover
         // the complete objects that were returned before truncation.
@@ -1013,18 +1078,28 @@ function parseMangaOutput(text) {
             if (repaired && repaired.length > 0) {
                 log(`Recovered ${repaired.length} blocks from truncated JSON response`);
                 arr = repaired;
+                wasTruncated = true;
             }
+        }
+
+        // Secondary truncation signal: the text doesn't end with `]` or `]}`.
+        // This catches cases where extractJsonBlocks succeeded by accident
+        // on a partial parse but the model still got cut off mid-stream.
+        const trimmed = text.trim();
+        if (!trimmed.endsWith(']') && !trimmed.endsWith('}')) {
+            wasTruncated = true;
+            log('Response likely truncated (does not end with ] or })');
         }
 
         if (!Array.isArray(arr)) {
             logError('No structured OCR JSON found in response');
             log('Full response:', text);
-            return [];
+            return { blocks: [], wasTruncated, rawCount: 0 };
         }
 
         if (arr.length === 0) {
             log('Model returned empty OCR array');
-            return [];
+            return { blocks: [], wasTruncated, rawCount: 0 };
         }
 
         log(`Processing ${arr.length} items from AI response`);
@@ -1147,44 +1222,105 @@ function parseMangaOutput(text) {
         }).filter(item => item.translation.length > 0);
 
         log(`Successfully parsed ${validItems.length} valid text blocks from ${arr.length} items`);
-        
+
         if (validItems.length === 0 && arr.length > 0) {
             logError('No valid items after filtering');
             log('Sample item:', JSON.stringify(arr[0]));
         }
-        
-        return validItems;
+
+        return { blocks: validItems, wasTruncated, rawCount: arr.length };
 
     } catch (e) {
         logError('Unexpected parse error:', e.message);
         log('Raw text:', text.substring(0, 500));
-        return [];
+        return { blocks: [], wasTruncated: true, rawCount: 0 };
     }
 }
 
 // --- Batch Translation ---
+// Single combined request that translates ALL texts at once via a
+// numbered-line prompt, with cross-provider fallback for robustness.
 async function handleTranslateBatch(data) {
     const { texts, targetLang, provider } = data;
     if (!texts?.length) return { translations: [] };
 
-    const apiKey = await getApiKey(provider);
-    if (!apiKey) return { translations: texts };
+    const allApiKeys = await getApiKeys();
+    const apiKey = allApiKeys[provider];
 
-    try {
-        const translations = [];
-        for (const text of texts) {
-            try {
-                const res = await providerManager.translate(provider, text, targetLang, 'auto', apiKey);
-                translations.push(res);
-            } catch (e) {
-                translations.push(text);
+    // Provider chain: selected first, then others with stored keys.
+    const fallbackProviders = [
+        provider,
+        ...VISION_FALLBACK_ORDER.filter(p => p !== provider && allApiKeys[p])
+    ];
+
+    const langObj = LANGUAGES.find(l => l.code === targetLang);
+    const langName = langObj ? langObj.name : 'Indonesian';
+    const prompt = buildBatchTranslationPrompt(texts, langName);
+
+    let lastError = null;
+
+    for (const currentProvider of fallbackProviders) {
+        const currentKey = allApiKeys[currentProvider];
+        if (!currentKey) continue;
+
+        try {
+            const raw = await providerManager.translate(
+                currentProvider, prompt, targetLang, 'auto', currentKey
+            );
+
+            const translations = parseBatchTranslationOutput(raw, texts.length);
+            if (translations && translations.length === texts.length) {
+                return { translations };
+            }
+            // Mismatch/parse failure -> try next provider
+            lastError = new Error(`Batch parse mismatch (${translations?.length || 0}/${texts.length})`);
+        } catch (e) {
+            lastError = e;
+            if (e.kind === 'auth' || e.kind === 'billing') {
+                if (currentProvider === provider) break; // primary key broken, stop
             }
         }
-        return { translations };
-
-    } catch (e) {
-        return { translations: texts };
     }
+
+    logError('Batch translation failed, returning originals:', lastError?.message);
+    return { translations: texts };
+}
+
+function buildBatchTranslationPrompt(texts, langName) {
+    const lines = texts.map((t, i) => `${i + 1}. ${t}`).join('\n');
+    return `Translate each numbered line below into ${langName}.
+Rules:
+- Return ONLY the translations, one per line, numbered exactly like the input.
+- Keep the same numbering "N. " prefix on every output line.
+- Do not merge, split, or reorder lines.
+- Do not add any explanation, preamble, or markdown.
+
+${lines}`;
+}
+
+function parseBatchTranslationOutput(raw, expectedCount) {
+    if (!raw || typeof raw !== 'string') return null;
+
+    const lines = raw.split('\n')
+        .map(l => l.trim())
+        .filter(l => l.length > 0);
+
+    const translations = [];
+    for (const line of lines) {
+        // Strip leading "N. " or "N)" numbering
+        const match = line.match(/^\d+\s*[.)]\s*(.*)$/s);
+        const text = match ? match[1].trim() : line;
+        translations.push(text);
+    }
+
+    // If we got at least the expected count, take the first N.
+    if (translations.length >= expectedCount) {
+        return translations.slice(0, expectedCount);
+    }
+
+    // Edge case: model merged some lines. Return what we have (padded by caller
+    // with originals via the fallback return in handleTranslateBatch).
+    return translations;
 }
 
 async function validateKey(data) {

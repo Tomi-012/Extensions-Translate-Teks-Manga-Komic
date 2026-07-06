@@ -99,6 +99,7 @@ export const LANGUAGES = [
 export const DEFAULT_SETTINGS = {
   provider: 'openrouter',
   model: 'auto',
+  mode: 'ocr',
   yourLanguage: 'id',
   targetLanguage: 'id',
   theme: 'auto',

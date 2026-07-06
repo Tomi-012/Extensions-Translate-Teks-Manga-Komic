@@ -18,15 +18,17 @@ const providerModules = {
     'huggingface': huggingface
 };
 
-// Cross-provider fallback priority for vision/OCR: fastest and most
-// reliable multimodal providers first. Used when the selected provider
-// exhausts all of its models.
+// Cross-provider fallback priority for vision/OCR. Ordered by typical
+// inference speed of the provider's fastest vision model so that the
+// fastest path is tried first when the user-selected provider fails.
+// Groq is fastest (Llama-4 on LPU), then 9Router/OpenRouter (Gemini Flash),
+// then GLM (Flash variants), then the rest.
 export const VISION_FALLBACK_ORDER = [
+    'groq',
     '9router',
     'openrouter',
     'glm-global',
     'glm-cn',
-    'groq',
     'sambanova',
     'huggingface'
 ];

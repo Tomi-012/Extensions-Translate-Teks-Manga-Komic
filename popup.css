@@ -237,15 +237,45 @@ input:focus {
   gap: 10px;
 }
 
-.toggle-item {
+/* Exclusive mode segmented control (radio group).
+   Hides the radio circle; the selected label gets highlighted. */
+.mode-segmented {
+  display: grid;
+  gap: 8px;
+}
+
+.mode-segmented input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mode-seg-label {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 13px 14px;
   border-radius: 18px;
-  border: 1px solid var(--line);
+  border: 1.5px solid var(--line);
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.84), rgba(255, 248, 239, 0.96));
   cursor: pointer;
+  transition: border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+}
+
+.mode-seg-label:hover {
+  border-color: #d4c2a8;
+}
+
+/* Selected state */
+.mode-segmented input[type="radio"]:checked + .mode-seg-label {
+  border-color: rgba(217, 119, 6, 0.68);
+  background: linear-gradient(180deg, rgba(255, 247, 230, 0.96), rgba(253, 230, 138, 0.35));
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.14);
+}
+
+/* Keyboard a11y */
+.mode-segmented input[type="radio"]:focus-visible + .mode-seg-label {
+  outline: 2px solid rgba(217, 119, 6, 0.8);
+  outline-offset: 2px;
 }
 
 .toggle-info {

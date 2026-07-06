@@ -110,8 +110,13 @@ function populateProviders() {
 
 function loadSavedSettings() {
   targetLanguageSelect.value = currentSettings.targetLanguage || 'id';
-  if (modeOcr) modeOcr.checked = currentSettings.ocrMode !== false;
-  if (modeText) modeText.checked = currentSettings.textMode !== false;
+
+  // Mode is exclusive: either 'ocr' (image) or 'text'. Default 'ocr'.
+  // Backward-compat: if legacy textMode=true was saved, honor it once.
+  const savedMode = currentSettings.mode
+    || (currentSettings.textMode === true ? 'text' : 'ocr');
+  if (modeOcr) modeOcr.checked = savedMode !== 'text';
+  if (modeText) modeText.checked = savedMode === 'text';
 
   const savedProvider = currentSettings.provider || 'openrouter';
   providerSelect.value = savedProvider;
@@ -292,6 +297,9 @@ async function handleSaveSettings() {
     const providerId = providerSelect.value;
     const apiKey = apiKeyInput.value.trim();
 
+    // Single exclusive mode: 'ocr' or 'text' (radio group).
+    const mode = modeText?.checked ? 'text' : 'ocr';
+
     // Warn if key format looks wrong (does not block save)
     if (apiKey) {
       const formatCheck = validateApiKeyFormat(providerId, apiKey);
@@ -303,8 +311,7 @@ async function handleSaveSettings() {
     const newSettings = {
       ...currentSettings,
       targetLanguage: targetLanguageSelect.value,
-      ocrMode: modeOcr?.checked !== false,
-      textMode: modeText?.checked !== false,
+      mode,
       provider: providerId,
       model: 'auto'
     };

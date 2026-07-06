@@ -168,65 +168,46 @@
             const targetLang = settings.targetLanguage || 'id';
             const provider = settings.provider || 'openrouter';
 
-            const doOCR = (settings.ocrMode === undefined) ? true : settings.ocrMode;
-            const doText = (settings.textMode === undefined) ? false : settings.textMode;
-
-            log(`Mode status - OCR: ${doOCR}, Text: ${doText}`);
-
-            if (!doOCR && !doText) {
-                showToast('Aktifkan OCR atau Text mode di settings', 'error');
-                return;
+            // Mode is exclusive: 'ocr' (default) or 'text'.
+            // Backward-compat: if legacy ocrMode/textMode booleans were
+            // saved, treat textMode=true as 'text', otherwise 'ocr'.
+            let mode = settings.mode;
+            if (!mode) {
+                mode = (settings.textMode === true) ? 'text' : 'ocr';
             }
 
-            // 1. Capture Screen (OCR for Manga/Comic)
-            if (doOCR) {
-                showToast('📸 Capturing screen...');
+            log(`Translation mode: ${mode}`);
 
-                const screenshot = await chrome.runtime.sendMessage({ action: 'captureScreen' });
+            if (mode === 'ocr') {
+                showToast('📸 Capturing screen...');
+                const screenshot = await sendMessageWithTimeout({ action: 'captureScreen' });
 
                 if (!screenshot?.success) {
                     throw new Error(screenshot?.error || 'Capture failed');
                 }
 
-                // 2. Translate with AI Vision
-                const ocrResult = await chrome.runtime.sendMessage({
+                const ocrResult = await sendMessageWithTimeout({
                     action: 'translateScreen',
                     data: { screenshot: screenshot.data, targetLang, provider }
                 });
 
-                log('OCR Result:', ocrResult);
-
                 const dataBlocks = ocrResult?.data?.textBlocks || ocrResult?.data;
 
                 if (ocrResult?.success && dataBlocks && Array.isArray(dataBlocks) && dataBlocks.length > 0) {
-                    log('OCR found', dataBlocks.length, 'text blocks');
                     const capturedViewport = ocrResult?.data?.viewport || screenshot.data?.viewport;
                     showOverlays(dataBlocks, capturedViewport);
                     showToast(`✅ Translated ${dataBlocks.length} text bubbles`, 'success');
                 } else {
-                    log('OCR result empty or invalid:', ocrResult);
-
                     if (ocrResult?.error) {
                         showToast(`Error: ${ocrResult.error}`, 'error');
-                    } else if (!doText) {
-                        showToast('Tidak ada teks terdeteksi. Coba zoom in atau pastikan gambar jelas.', 'error');
                     } else {
-                        showToast('Tidak ada teks terdeteksi, mencoba mode teks...', 'info');
+                        showToast('Tidak ada teks terdeteksi. Coba zoom in atau pastikan gambar jelas.', 'error');
                     }
                 }
-            }
-
-            // 3. Text Translation (Optional)
-            if (doText) {
-                if (!doOCR) showToast('Translating page text...');
+            } else if (mode === 'text') {
+                showToast('Translating page text...');
                 await translatePageText(targetLang, provider);
-            }
-
-            // Only show "Done" if we actually did something
-            if (isOverlayVisible || doText) {
-                if (!isOverlayVisible) {
-                    showToast('Translation complete!', 'success');
-                }
+                showToast('Translation complete!', 'success');
             }
 
         } catch (err) {
@@ -242,9 +223,38 @@
                 showToast(errorMsg, 'error');
             }
         } finally {
+            // ALWAYS reset the button, no matter what happened.
             isProcessing = false;
             floatingBtn.innerHTML = ICONS.translate;
             floatingBtn.classList.remove('loading');
+        }
+    }
+
+    /**
+     * Send a chrome.runtime message with a hard timeout and periodic
+     * keepalive pings to the service worker. This prevents two bugs:
+     *   1) The service worker can be torn down (MV3 idle timeout) during
+     *      a long vision request, leaving the button stuck in loading.
+     *   2) If the SW never responds, we bail out instead of hanging.
+     */
+    async function sendMessageWithTimeout(message, { timeoutMs = 150000 } = {}) {
+        // Keepalive ping every 20s while we wait. MV3 SWs are kept alive
+        // while a message is pending, but this is a belt-and-braces safety.
+        const keepalive = setInterval(() => {
+            try {
+                chrome.runtime.sendMessage({ action: 'keepalive' }).catch(() => {});
+            } catch (e) { /* SW may be down; ignore */ }
+        }, 20000);
+
+        try {
+            return await Promise.race([
+                chrome.runtime.sendMessage(message),
+                new Promise((_, reject) =>
+                    setTimeout(() => reject(new Error('Permintaan memakan waktu terlalu lama. Coba lagi.')), timeoutMs)
+                )
+            ]);
+        } finally {
+            clearInterval(keepalive);
         }
     }
 
@@ -253,32 +263,56 @@
         const textNodes = getTextNodes();
         if (textNodes.length === 0) return;
 
-        const batchSize = 10;
+        // Larger batches = fewer requests. Combined with parallel execution
+        // in the background, this turns N sequential calls into a few
+        // concurrent ones -> much faster text-only translation.
+        const batchSize = 25;
 
-        for (let i = 0; i < textNodes.length; i += batchSize) {
-            const batch = textNodes.slice(i, i + batchSize);
-            const texts = batch.map(n => n.textContent.trim()).filter(t => t.length > 0);
+        // Pre-filter to non-empty entries so each batch request has real work.
+        const allEntries = [];
+        for (const node of textNodes) {
+            const text = node.textContent.trim();
+            if (text.length > 0) {
+                allEntries.push({ node, text });
+            }
+        }
 
-            if (texts.length === 0) continue;
+        if (allEntries.length === 0) return;
 
+        // Split into batches.
+        const batches = [];
+        for (let i = 0; i < allEntries.length; i += batchSize) {
+            batches.push(allEntries.slice(i, i + batchSize));
+        }
+
+        log(`Translating ${allEntries.length} text nodes in ${batches.length} parallel batch(es)`);
+
+        // Fire all batches concurrently. Each batch = 1 background message
+        // = 1 API request that translates all texts in that batch at once.
+        await Promise.all(batches.map(async (entries) => {
+            const texts = entries.map(e => e.text);
             try {
                 const resp = await chrome.runtime.sendMessage({
                     action: 'translateBatch',
                     data: { texts, targetLang, provider }
                 });
 
-                if (resp?.success && resp.data?.translations) {
-                    let idx = 0;
-                    batch.forEach(node => {
-                        if (resp.data.translations[idx]) {
-                            if (!node._originalText) node._originalText = node.textContent;
-                            node.textContent = resp.data.translations[idx];
+                if (resp?.success && Array.isArray(resp.data?.translations)) {
+                    const translations = resp.data.translations;
+                    entries.forEach((entry, idx) => {
+                        const translated = translations[idx];
+                        if (typeof translated === 'string' && translated.trim().length > 0) {
+                            if (!entry.node._originalText) {
+                                entry.node._originalText = entry.node.textContent;
+                            }
+                            entry.node.textContent = translated;
                         }
-                        idx++;
                     });
                 }
-            } catch (e) { }
-        }
+            } catch (e) {
+                log('Batch translate error (non-fatal):', e);
+            }
+        }));
     }
 
     function getTextNodes() {
@@ -383,6 +417,11 @@
 
         log(`Displaying ${textBlocks.length} overlays on ${vw}x${vh} viewport (capture-time)`);
 
+        // Render bubbles EXACTLY as the model returned them — no overlap
+        // resolution, no resizing. The bubble size & shape must stay 100%
+        // faithful to the source image. (Anti-overlap was removed because
+        // shrinking boxes changed the aspect ratio and made bubbles look
+        // stretched.)
         textBlocks.forEach((block, i) => {
             const overlay = createMangaOverlay(block, i, vw, vh);
             if (overlay) {
@@ -392,6 +431,42 @@
         });
 
         log('All overlays created successfully');
+    }
+
+    /**
+     * Auto-fit text inside its fixed bubble by measuring real scrollHeight
+     * and shrinking the font until it fits (or hits the minimum).
+     * Uses scrollWidth/scrollHeight which respect actual rendered glyphs.
+     * The BUBBLE itself is never resized — only the font adapts to fit.
+     */
+    function fitTextToBox(overlay) {
+        try {
+            const boxH = overlay.clientHeight;
+            const boxW = overlay.clientWidth;
+            if (!boxH || !boxW) return;
+
+            const minFontSize = 6;
+            let font = parseFloat(overlay.style.fontSize) || 10;
+            const step = 0.5;
+
+            // Cap iterations so we never spin in a bad state.
+            for (let i = 0; i < 40; i += 1) {
+                const overflowY = overlay.scrollHeight - boxH;
+                const overflowX = overlay.scrollWidth - boxW;
+                if (overflowY <= 1 && overflowX <= 1) break; // fits
+                font -= step;
+                if (font < minFontSize) {
+                    font = minFontSize;
+                    overlay.style.fontSize = `${minFontSize}px`;
+                    overlay.style.lineHeight = `${minFontSize * 1.15}px`;
+                    break;
+                }
+                overlay.style.fontSize = `${font.toFixed(1)}px`;
+                overlay.style.lineHeight = `${(font * 1.18).toFixed(1)}px`;
+            }
+        } catch (e) {
+            // Non-fatal: keep whatever font was set initially.
+        }
     }
 
     /**
@@ -477,7 +552,8 @@
             const orientation = isHorizontal ? 'H' : (isVertical ? 'V' : 'S');
             log(`Bubble ${index} [${orientation}]: ${width.toFixed(0)}x${height.toFixed(0)}px at ${left.toFixed(0)},${top.toFixed(0)} (block: ${block.x.toFixed(1)},${block.y.toFixed(1)},${block.width.toFixed(1)}x${block.height.toFixed(1)}), font:${fontSize.toFixed(1)}px, chars:${charCount}`);
 
-            // Apply styles - IMPORTANT: overflow hidden so text stays in bubble
+            // Apply styles - bubble size is taken 1:1 from the model output.
+            // Flexbox centers the text; the box itself never resizes.
             overlay.style.cssText = `
         left: ${left.toFixed(1)}px;
         top: ${top.toFixed(1)}px;
@@ -514,8 +590,15 @@
         transition: transform 0.15s ease, box-shadow 0.15s ease !important;
       `;
 
-            // Set text content
+            // Set text content directly. Flexbox above handles centering,
+            // and the fixed width/height guarantee the bubble never stretches.
             overlay.textContent = translation;
+
+            // Auto-fit font size inside the bubble (font shrinks to fit box).
+            // We do NOT shrink the box itself — the bubble keeps the exact size
+            // and shape returned by the model, so it stays 100% faithful to
+            // the original manga bubble.
+            requestAnimationFrame(() => fitTextToBox(overlay));
 
             // Store original for tooltip
             if (block.original) {

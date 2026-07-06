@@ -47,27 +47,23 @@
       </div>
 
       <div class="toggles">
-        <label class="toggle-item">
-          <div class="toggle-info">
-            <div class="toggle-title">Translate Images (OCR)</div>
-            <div class="toggle-desc">Deteksi bubble dari screenshot yang terlihat</div>
-          </div>
-          <div class="toggle-switch">
-            <input type="checkbox" id="mode-ocr" checked>
-            <span class="slider"></span>
-          </div>
-        </label>
+        <div class="mode-segmented" role="radiogroup" aria-label="Translation Mode">
+          <input type="radio" id="mode-ocr" name="translation-mode" value="ocr" checked>
+          <label for="mode-ocr" class="mode-seg-label">
+            <div class="toggle-info">
+              <div class="toggle-title">Translate Images</div>
+              <div class="toggle-desc">Bubble dari screenshot manga/komik</div>
+            </div>
+          </label>
 
-        <label class="toggle-item">
-          <div class="toggle-info">
-            <div class="toggle-title">Translate Text</div>
-            <div class="toggle-desc">Terjemahkan text node halaman</div>
-          </div>
-          <div class="toggle-switch">
-            <input type="checkbox" id="mode-text" checked>
-            <span class="slider"></span>
-          </div>
-        </label>
+          <input type="radio" id="mode-text" name="translation-mode" value="text">
+          <label for="mode-text" class="mode-seg-label">
+            <div class="toggle-info">
+              <div class="toggle-title">Translate Text</div>
+              <div class="toggle-desc">Text node pada halaman (yang terlihat)</div>
+            </div>
+          </label>
+        </div>
       </div>
 
       <div class="divider"></div>

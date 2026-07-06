@@ -6,7 +6,8 @@ const LAST_WORKING_MODEL = new Map();
 // Models that just failed are put on a short cooldown so fallback attempts
 // don't waste time retrying a dead model within the same burst of requests.
 const FAILED_MODEL_COOLDOWN = new Map();
-const FAILED_MODEL_COOLDOWN_MS = 60 * 1000;
+const FAILED_MODEL_COOLDOWN_MS = 60 * 1000;       // light quota / model errors
+const FAILED_MODEL_COOLDOWN_HEAVY_MS = 90 * 1000; // 429 / overload / throttle
 const DEFAULT_TEXT_MAX_TOKENS = 4096;
 const DEFAULT_VISION_MAX_TOKENS = 4096;
 const DEFAULT_TEXT_TIMEOUT_MS = 30000;
@@ -106,11 +107,26 @@ function isAuthError(error) {
         message.includes('forbidden');
 }
 
+// Comprehensive rate-limit / throttling / quota detection.
+// Covers the many ways providers phrase this (too many requests,
+// ratelimited without space, throttled, retry later, etc.).
+const RATE_LIMIT_REGEX = /rate[ _-]?limit|rate[ _-]?exceeded|too many requests|toomanyrequests|ratelimited|throttl|retry[ _-]?(later|after|again)|slow[ _-]?down|overload|capacity|temporarily unavailable|quota|exceeded.*limit|limit.*exceeded|concurrent|daily.*limit|per.*minute|requests? per/i;
+
 function isRateLimitError(error) {
+    if (error?.status === 429 || error?.status === 503) return true;
     const message = normalizeToken(error?.message);
-    return error?.status === 429 ||
-        message.includes('rate limit') ||
-        message.includes('quota');
+    return RATE_LIMIT_REGEX.test(message);
+}
+
+// Detect severity of rate limiting for adaptive cooldown.
+// Returns 'heavy' (429 status or explicit overload) or 'light' (soft quota).
+function getRateLimitSeverity(error) {
+    if (error?.status === 429) return 'heavy';
+    const message = normalizeToken(error?.message);
+    if (/overload|capacity|temporarily unavailable|slow[ _-]?down|too many requests/.test(message)) {
+        return 'heavy';
+    }
+    return 'light';
 }
 
 function isBillingError(error) {
@@ -276,8 +292,13 @@ function scoreModel(task, model, config) {
         if (/gemini|vision|vl|pixtral|llava|aya-vision|smolvlm|internvl|molmo|maverick|scout|gpt-4o|gpt-4\.1|4\.6v|4\.5v/.test(corpus)) {
             score += 35;
         }
-        if (/flash|mini|lite|haiku|turbo/.test(corpus)) {
-            score += 10;
+        if (/flash|mini|lite|haiku|turbo|scout|air|flashx/.test(corpus)) {
+            score += 40; // strong preference for fast models (was 10)
+        }
+        // Penalize heavy reasoning models for vision OCR — they are slow and
+        // overkill for manga translation. We prefer fast flash-class models.
+        if (/opus|sonnet|pro(?!-agent)|ultra|gpt-4\b|o1\b|o3\b|r1\b|thinking|reason/.test(corpus)) {
+            score -= 35;
         }
     } else {
         if (model.textCapable !== false) score += 100;
@@ -411,38 +432,35 @@ export function createOpenAiCompatibleProvider(config) {
         const modelEndpoints = resolveEndpointList(config.modelsEndpoint, trimmedKey);
 
         if (modelEndpoints.length > 0) {
-            const endpointErrors = [];
-
-            for (const endpoint of modelEndpoints) {
-                try {
-                    const payload = await requestJson(endpoint, {
-                        method: 'GET',
-                        headers: {
-                            'Authorization': `Bearer ${trimmedKey}`,
-                            ...(typeof config.getHeaders === 'function' ? config.getHeaders(trimmedKey) : {})
-                        }
-                    });
-
-                    const items = Array.isArray(payload)
-                        ? payload
-                        : payload.data || payload.models || payload.results || [];
-
-                    liveModels = dedupeModels(items.map(item => normalizeModel(item, 'live')).filter(Boolean));
-                    usedLiveModels = liveModels.length > 0;
-
-                    if (usedLiveModels) {
-                        break;
+            // Fetch endpoints concurrently and take the first that returns
+            // live models. This cuts cold-start latency when a provider has
+            // multiple model endpoints (e.g. GLM global + coding).
+            const results = await Promise.allSettled(
+                modelEndpoints.map(endpoint => requestJson(endpoint, {
+                    method: 'GET',
+                    headers: {
+                        'Authorization': `Bearer ${trimmedKey}`,
+                        ...(typeof config.getHeaders === 'function' ? config.getHeaders(trimmedKey) : {})
                     }
-                } catch (error) {
-                    endpointErrors.push(error);
+                }))
+            );
+
+            for (const res of results) {
+                if (res.status !== 'fulfilled') continue;
+                const items = Array.isArray(res.value)
+                    ? res.value
+                    : res.value.data || res.value.models || res.value.results || [];
+                const models = dedupeModels(items.map(item => normalizeModel(item, 'live')).filter(Boolean));
+                if (models.length > 0) {
+                    liveModels = models;
+                    usedLiveModels = true;
+                    break;
                 }
             }
 
-            if (!usedLiveModels && endpointErrors.length === modelEndpoints.length) {
-                const authErrors = endpointErrors.filter(isAuthError);
-                if (authErrors.length === modelEndpoints.length) {
-                    throw authErrors[authErrors.length - 1];
-                }
+            // If every endpoint failed with an auth error, propagate it.
+            if (!usedLiveModels && results.every(r => r.status === 'rejected' && isAuthError(r.reason))) {
+                throw results.find(r => r.status === 'rejected').reason;
             }
         }
 
@@ -545,9 +563,18 @@ export function createOpenAiCompatibleProvider(config) {
         const maxTokens = task === 'vision'
             ? (config.visionMaxTokens || Math.min(config.maxTokens || DEFAULT_TEXT_MAX_TOKENS, DEFAULT_VISION_MAX_TOKENS))
             : (config.maxTokens || DEFAULT_TEXT_MAX_TOKENS);
-        const timeoutMs = task === 'vision'
+
+        // Adaptive timeout: fast models (flash/mini/lite) get a shorter
+        // budget so a slow response fails fast and the fallback chain can
+        // move on quickly. Heavy/reasoning models keep the full budget.
+        const baseTimeout = task === 'vision'
             ? (config.visionTimeoutMs || DEFAULT_VISION_TIMEOUT_MS)
             : (config.requestTimeoutMs || DEFAULT_TEXT_TIMEOUT_MS);
+        const modelCorpus = normalizeToken(model);
+        const isFastModel = /flash|mini|lite|haiku|turbo|air|scout|instant|flashx/.test(modelCorpus);
+        const timeoutMs = (task === 'vision' && isFastModel)
+            ? Math.min(baseTimeout, 30000) // cap fast vision models at 30s
+            : baseTimeout;
 
         if (!chatEndpoints.length) {
             throw new Error(`${config.label}: Chat endpoint is not configured`);
@@ -638,9 +665,18 @@ export function createOpenAiCompatibleProvider(config) {
                 if (strictModel || !shouldTryNextModel(error)) {
                     throw error;
                 }
-                // Only put on cooldown for model/rate-limit errors, not for
-                // transient network hiccups. Auth/billing already threw above.
-                if (isModelError(error) || isRateLimitError(error) || error?.status === 502 || error?.status === 408) {
+                // Adaptive cooldown based on error type:
+                // - Heavy rate limit (429/overload): longer cooldown so we
+                //   don't hammer a throttled model.
+                // - Light quota / model not found: shorter cooldown.
+                // - Network/timeout: short cooldown, may be transient.
+                if (isRateLimitError(error)) {
+                    const severity = getRateLimitSeverity(error);
+                    const cooldownMs = severity === 'heavy'
+                        ? FAILED_MODEL_COOLDOWN_HEAVY_MS
+                        : FAILED_MODEL_COOLDOWN_MS;
+                    FAILED_MODEL_COOLDOWN.set(`${config.id}:${normalized}`, Date.now() + cooldownMs);
+                } else if (isModelError(error) || error?.status === 502 || error?.status === 408) {
                     FAILED_MODEL_COOLDOWN.set(`${config.id}:${normalized}`, Date.now() + FAILED_MODEL_COOLDOWN_MS);
                 }
                 return null;
