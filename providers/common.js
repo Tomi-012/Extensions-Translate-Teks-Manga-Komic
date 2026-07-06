@@ -572,16 +572,17 @@ export function createOpenAiCompatibleProvider(config) {
         // budget so a slow response fails fast and the fallback chain can
         // move on quickly. Heavy/reasoning models keep the full budget.
         // NOTE: vision OCR of a manga page with many bubbles realistically
-        // takes 25-45s even on fast models, so the fast-model cap is 60s
-        // (was 30s — that was aborting legitimate in-progress responses and
-        // causing the "sometimes works, sometimes empty" bug).
+        // takes 25-70s even on fast models when the provider is congested.
+        // 90s is a safe cap that avoids aborting legitimate in-progress
+        // responses (which would otherwise cause model-switching and
+        // inconsistent geometry between requests).
         const baseTimeout = task === 'vision'
             ? (config.visionTimeoutMs || DEFAULT_VISION_TIMEOUT_MS)
             : (config.requestTimeoutMs || DEFAULT_TEXT_TIMEOUT_MS);
         const modelCorpus = normalizeToken(model);
         const isFastModel = /flash|mini|lite|haiku|turbo|air|scout|instant|flashx/.test(modelCorpus);
         const timeoutMs = (task === 'vision' && isFastModel)
-            ? Math.min(baseTimeout, 60000) // cap fast vision models at 60s
+            ? Math.min(baseTimeout, 90000) // cap fast vision models at 90s
             : baseTimeout;
 
         if (!chatEndpoints.length) {
@@ -607,7 +608,11 @@ export function createOpenAiCompatibleProvider(config) {
                         model,
                         messages,
                         stream: false,
-                        temperature: task === 'vision' ? 0.1 : 0.3,
+                        // Vision OCR must be DETERMINISTIC so the same image
+                        // always yields the same box geometry regardless of
+                        // when the request is made. temperature 0 disables
+                        // sampling variance.
+                        temperature: task === 'vision' ? 0 : 0.3,
                         max_tokens: maxTokens
                     })
                 });

@@ -171,9 +171,13 @@ async function processTranslation(data) {
         ...VISION_FALLBACK_ORDER.filter(p => p !== provider && allApiKeys[p])
     ];
 
+    // IMPORTANT: full prompt (with precise BOX SIZE RULES) is tried FIRST.
+    // The recovery prompt is simpler and tends to produce looser/less
+    // accurate box geometry, so we only use it as a fallback when the full
+    // prompt fails to parse. This keeps geometry consistent across requests.
     const promptAttempts = [
-        generateRecoveryMangaPrompt(langName),
-        generateMangaPrompt(langName)
+        generateMangaPrompt(langName),
+        generateRecoveryMangaPrompt(langName)
     ];
 
     // Minimum block count to consider an OCR result "acceptable" on the

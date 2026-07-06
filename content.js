@@ -522,10 +522,68 @@
     }
 
     /**
-     * Auto-fit text inside its fixed bubble by measuring real scrollHeight
-     * and shrinking the font until it fits (or hits the minimum).
-     * Uses scrollWidth/scrollHeight which respect actual rendered glyphs.
-     * The BUBBLE itself is never resized — only the font adapts to fit.
+     * Measure how much space the translation text actually needs, using a
+     * standalone "probe" element appended to documentElement (NOT inside the
+     * overlay). This is critical: the overlay uses display:flex + overflow:hidden,
+     * which makes scrollWidth/scrollHeight unreliable (they often collapse to
+     * clientWidth and fail to reflect the real text size). The probe has the
+     * same font/padding as the overlay but a normal block layout with a fixed
+     * width so we can measure how tall the wrapped text becomes.
+     *
+     * Returns { width, height } in CSS pixels for the smallest box that
+     * contains the text at the given font size, or null on failure.
+     */
+    function measureTextInBox(text, fontSize, maxBoxWidth, padding) {
+        try {
+            const probe = document.createElement('div');
+            // Match the overlay's typography exactly.
+            const fontFamily = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
+            // KEY FIX: use width: max-content so the browser computes the
+            // NATURAL width of the text, capped by max-width so long text
+            // still wraps. Previously we set width: maxBoxWidth and then read
+            // clientWidth back — which always returned maxBoxWidth (the value
+            // we just set!), so shrinkBoxToContent never shrank anything.
+            probe.style.cssText = `
+                position: absolute !important;
+                visibility: hidden !important;
+                top: -9999px !important;
+                left: -9999px !important;
+                width: max-content !important;
+                max-width: ${maxBoxWidth}px !important;
+                box-sizing: border-box !important;
+                padding: ${padding}px !important;
+                font-family: ${fontFamily} !important;
+                font-size: ${fontSize}px !important;
+                line-height: ${fontSize * 1.18}px !important;
+                font-weight: 600 !important;
+                letter-spacing: -0.2px !important;
+                word-wrap: break-word !important;
+                word-break: break-word !important;
+                text-align: center !important;
+                margin: 0 !important;
+                border: 0 !important;
+                white-space: normal !important;
+                display: block !important;
+            `;
+            probe.textContent = text;
+            // Append to documentElement so it gets laid out by the browser,
+            // but stays off-screen and invisible.
+            document.documentElement.appendChild(probe);
+            // offsetWidth/offsetHeight include padding+border and reflect
+            // the real rendered size (capped by max-width).
+            const width = probe.offsetWidth;
+            const height = probe.offsetHeight;
+            document.documentElement.removeChild(probe);
+            return { width, height };
+        } catch (e) {
+            return null;
+        }
+    }
+
+    /**
+     * Auto-fit text inside its fixed bubble by using a probe element to find
+     * the largest font size whose text fits within the overlay's box. The
+     * BUBBLE itself is never resized here — only the font adapts to fit.
      */
     function fitTextToBox(overlay) {
         try {
@@ -533,25 +591,28 @@
             const boxW = overlay.clientWidth;
             if (!boxH || !boxW) return;
 
+            const text = overlay.textContent || '';
+            if (!text.trim()) return;
+
+            const padding = parseFloat(overlay.style.padding) || 4;
             const minFontSize = 6;
-            let font = parseFloat(overlay.style.fontSize) || 10;
+            const startFont = parseFloat(overlay.style.fontSize) || 10;
             const step = 0.5;
 
-            // Cap iterations so we never spin in a bad state.
-            for (let i = 0; i < 40; i += 1) {
-                const overflowY = overlay.scrollHeight - boxH;
-                const overflowX = overlay.scrollWidth - boxW;
-                if (overflowY <= 1 && overflowX <= 1) break; // fits
-                font -= step;
-                if (font < minFontSize) {
-                    font = minFontSize;
-                    overlay.style.fontSize = `${minFontSize}px`;
-                    overlay.style.lineHeight = `${minFontSize * 1.15}px`;
+            // Walk font sizes down and use the probe to verify the text fits.
+            let chosen = startFont;
+            for (let font = startFont; font >= minFontSize; font -= step) {
+                const measured = measureTextInBox(text, font, boxW, padding);
+                if (measured && measured.height <= boxH) {
+                    chosen = font;
                     break;
                 }
-                overlay.style.fontSize = `${font.toFixed(1)}px`;
-                overlay.style.lineHeight = `${(font * 1.18).toFixed(1)}px`;
+                chosen = font;
             }
+
+            chosen = Math.max(minFontSize, chosen);
+            overlay.style.fontSize = `${chosen.toFixed(1)}px`;
+            overlay.style.lineHeight = `${(chosen * 1.18).toFixed(1)}px`;
         } catch (e) {
             // Non-fatal: keep whatever font was set initially.
         }
@@ -559,10 +620,9 @@
 
     /**
      * Shrink the BOX itself to fit the text content, while keeping the
-     * box anchored at its original center. This prevents the situation
-     * where the model returns an oversized bubble for a tiny translation
-     * (e.g. "Halo!" rendered in a 200px box). The box collapses to just
-     * a little larger than the rendered text.
+     * box anchored at its original center. Uses the probe element so the
+     * measurement is accurate even though the overlay has overflow:hidden.
+     * Padding is NOT double-counted (the probe already includes it).
      */
     function shrinkBoxToContent(overlay, originalLeft, originalTop) {
         try {
@@ -570,16 +630,28 @@
             const origH = overlay.clientHeight;
             if (!origW || !origH) return;
 
-            const pad = parseFloat(overlay.style.padding) || 4;
-            // Required space: rendered text size + padding on both sides.
-            const needW = overlay.scrollWidth + (pad * 2);
-            const needH = overlay.scrollHeight + (pad * 2);
+            const text = overlay.textContent || '';
+            if (!text.trim()) return;
+
+            const fontSize = parseFloat(overlay.style.fontSize) || 10;
+            const padding = parseFloat(overlay.style.padding) || 4;
+
+            // Measure text at the current font size constrained to the
+            // model-provided width. The probe returns the real wrapped height
+            // AND the real content width (after wrapping). We then shrink the
+            // box to just what the text needs.
+            const measured = measureTextInBox(text, fontSize, origW, padding);
+            if (!measured) return;
+
+            // needW/needH already include padding (probe has padding applied).
+            const needW = measured.width;
+            const needH = measured.height;
 
             // Only shrink; never grow beyond the model-provided box.
             const newW = Math.max(MIN_BOX_W, Math.min(origW, needW));
             const newH = Math.max(MIN_BOX_H, Math.min(origH, needH));
 
-            if (newW === origW && newH === origH) return; // nothing to do
+            if (Math.abs(newW - origW) < 0.5 && Math.abs(newH - origH) < 0.5) return;
 
             // Re-anchor to the original center so the bubble stays in place.
             const centerX = originalLeft + (origW / 2);
