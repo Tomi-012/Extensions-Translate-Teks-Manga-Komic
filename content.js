@@ -644,8 +644,14 @@
             if (!measured) return;
 
             // needW/needH already include padding (probe has padding applied).
-            const needW = measured.width;
-            const needH = measured.height;
+            // Add a small breathing-room buffer so the text isn't flush with
+            // the bubble edge (which, combined with overflow:hidden, could
+            // clip a glyph at the boundary). This does NOT enlarge the bubble
+            // beyond the model-provided size — Math.min(origW, ...) below
+            // still caps it — it only stops the shrink from being too tight.
+            const BREATHING_ROOM = 6;
+            const needW = measured.width + BREATHING_ROOM;
+            const needH = measured.height + BREATHING_ROOM;
 
             // Only shrink; never grow beyond the model-provided box.
             const newW = Math.max(MIN_BOX_W, Math.min(origW, needW));
