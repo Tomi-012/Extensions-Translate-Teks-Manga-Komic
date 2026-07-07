@@ -23,6 +23,7 @@ html,
 body {
   margin: 0;
   padding: 0;
+  /* Desktop: fixed 356px (unchanged). Mobile: handled by media query below. */
   width: 356px;
   min-width: 356px;
   background:
@@ -417,6 +418,45 @@ a:hover {
 #save-button:disabled {
   opacity: 0.7;
   cursor: not-allowed;
+}
+
+.copyright {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--muted);
+  letter-spacing: 0.01em;
+}
+
+.copyright strong {
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+/* ============================================================
+   RESPONSIVE — Mobile only.
+   Desktop stays 356px. On mobile, instead of stretching the layout
+   (which squishes it), we SCALE the entire popup down with `zoom`
+   so it shrinks proportionally like a miniature and keeps its shape.
+   ============================================================ */
+@media (max-width: 380px) {
+  html {
+    /* 356px popup on a ~360px screen -> ~0.95 zoom keeps it intact.
+       We use a calc() that scales with the viewport so smaller phones
+       get a smaller (but still proportional) popup. */
+    zoom: calc(100vw / 380);
+  }
+}
+
+@media (max-width: 320px) {
+  html {
+    zoom: calc(100vw / 360);
+  }
+}
+
+@media (max-width: 280px) {
+  html {
+    zoom: calc(100vw / 380);
+  }
 }
 
 #toast-message {

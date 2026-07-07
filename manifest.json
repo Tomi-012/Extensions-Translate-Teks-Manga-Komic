@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Screen Translator Pro - Manga/Comic",
-  "version": "2.1",
+  "version": "2.2",
   "description": "Translate manga, comics, and screen text using AI Vision OCR with Auto Model Selection",
   "permissions": [
     "storage",

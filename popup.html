@@ -1,124 +1,201 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+    />
+    <title>Screen Translator Pro</title>
+    <link rel="stylesheet" href="popup.css" />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+  </head>
 
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Screen Translator Pro</title>
-  <link rel="stylesheet" href="popup.css">
-  <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-</head>
-
-<body>
-  <div class="popup-container">
-    <div class="header">
-      <div class="brand">
-        <div class="logo">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.5"
-            stroke-linecap="round" stroke-linejoin="round">
-            <path d="M5 8l6 6" />
-            <path d="M4 14h6" />
-            <path d="M2 5h12" />
-            <path d="M7 2h1" />
-            <path d="M22 22l-5-10-5 10" />
-            <path d="M14 18h6" />
-          </svg>
-        </div>
-        <div class="brand-copy">
-          <span class="title">Screen Translator</span>
-          <span class="subtitle">Bubble overlay untuk manga dan komik</span>
-        </div>
-      </div>
-      <div class="version">v2.1</div>
-    </div>
-
-    <div class="content">
-      <div class="form-group">
-        <label>Translate To</label>
-        <div class="select-wrapper">
-          <select id="target-language"></select>
-          <div class="select-arrow">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6 9l6 6 6-6" />
+  <body>
+    <div class="popup-container">
+      <div class="header">
+        <div class="brand">
+          <div class="logo">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="white"
+              stroke-width="2.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M5 8l6 6" />
+              <path d="M4 14h6" />
+              <path d="M2 5h12" />
+              <path d="M7 2h1" />
+              <path d="M22 22l-5-10-5 10" />
+              <path d="M14 18h6" />
             </svg>
           </div>
-        </div>
-      </div>
-
-      <div class="toggles">
-        <div class="mode-segmented" role="radiogroup" aria-label="Translation Mode">
-          <input type="radio" id="mode-ocr" name="translation-mode" value="ocr" checked>
-          <label for="mode-ocr" class="mode-seg-label">
-            <div class="toggle-info">
-              <div class="toggle-title">Translate Images</div>
-              <div class="toggle-desc">Bubble dari screenshot manga/komik</div>
+          <div class="brand-copy">
+            <span class="title">Screen Translator</span>
+            <div class="copyright">
+              © 2026 <strong>Create By MasTomi</strong>
             </div>
-          </label>
-
-          <input type="radio" id="mode-text" name="translation-mode" value="text">
-          <label for="mode-text" class="mode-seg-label">
-            <div class="toggle-info">
-              <div class="toggle-title">Translate Text</div>
-              <div class="toggle-desc">Text node pada halaman (yang terlihat)</div>
-            </div>
-          </label>
-        </div>
-      </div>
-
-      <div class="divider"></div>
-
-      <div class="form-group">
-        <label>AI Provider</label>
-        <div class="select-wrapper">
-          <select id="provider-select"></select>
-          <div class="select-arrow">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
-              <path d="M6 9l6 6 6-6" />
-            </svg>
           </div>
         </div>
-        <div id="provider-info" class="info-text"></div>
+        <div class="version">v2.2</div>
       </div>
 
-      <div class="form-group">
-        <div class="label-row">
-          <label>API Key</label>
-          <a id="get-api-key-link" href="#" target="_blank" rel="noreferrer">Get Key</a>
+      <div class="content">
+        <div class="form-group">
+          <label>Translate To</label>
+          <div class="select-wrapper">
+            <select id="target-language"></select>
+            <div class="select-arrow">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </div>
+          </div>
         </div>
-        <div class="input-wrapper">
-          <input type="password" id="api-key-input" placeholder="sk-...">
-          <button id="toggle-api-key" type="button" aria-label="Show or hide API key">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
-              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
-          </button>
-          <button id="delete-api-key" type="button" class="danger-btn" title="Hapus API key tersimpan" aria-label="Hapus API key tersimpan">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-              stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 6h18" />
-              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-              <path d="M10 11v6" />
-              <path d="M14 11v6" />
-            </svg>
-          </button>
+
+        <div class="toggles">
+          <div
+            class="mode-segmented"
+            role="radiogroup"
+            aria-label="Translation Mode"
+          >
+            <input
+              type="radio"
+              id="mode-ocr"
+              name="translation-mode"
+              value="ocr"
+              checked
+            />
+            <label for="mode-ocr" class="mode-seg-label">
+              <div class="toggle-info">
+                <div class="toggle-title">Translate Images</div>
+                <div class="toggle-desc">
+                  Bubble dari screenshot manga/komik
+                </div>
+              </div>
+            </label>
+
+            <input
+              type="radio"
+              id="mode-text"
+              name="translation-mode"
+              value="text"
+            />
+            <label for="mode-text" class="mode-seg-label">
+              <div class="toggle-info">
+                <div class="toggle-title">Translate Text</div>
+                <div class="toggle-desc">
+                  Text node pada halaman (yang terlihat)
+                </div>
+              </div>
+            </label>
+          </div>
         </div>
-        <div id="api-key-status" class="status-text"></div>
+
+        <div class="divider"></div>
+
+        <div class="form-group">
+          <label>AI Provider</label>
+          <div class="select-wrapper">
+            <select id="provider-select"></select>
+            <div class="select-arrow">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </div>
+          </div>
+          <div id="provider-info" class="info-text"></div>
+        </div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label>API Key</label>
+            <a id="get-api-key-link" href="#" target="_blank" rel="noreferrer"
+              >Get Key</a
+            >
+          </div>
+          <div class="input-wrapper">
+            <input type="password" id="api-key-input" placeholder="sk-..." />
+            <button
+              id="toggle-api-key"
+              type="button"
+              aria-label="Show or hide API key"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+            <button
+              id="delete-api-key"
+              type="button"
+              class="danger-btn"
+              title="Hapus API key tersimpan"
+              aria-label="Hapus API key tersimpan"
+            >
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M3 6h18" />
+                <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                <path d="M10 11v6" />
+                <path d="M14 11v6" />
+              </svg>
+            </button>
+          </div>
+          <div id="api-key-status" class="status-text"></div>
+        </div>
       </div>
+
+      <div class="footer">
+        <button id="save-button">Save Settings</button>
+      </div>
+
+      <div id="toast-message"></div>
     </div>
 
-    <div class="footer">
-      <button id="save-button">Save Settings</button>
-    </div>
-
-    <div id="toast-message"></div>
-  </div>
-
-  <script src="popup.js" type="module"></script>
-</body>
-
+    <script src="popup.js" type="module"></script>
+  </body>
 </html>
