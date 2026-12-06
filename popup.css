@@ -67,14 +67,23 @@ body {
 }
 
 .logo {
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
+  padding: 5px;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 15px;
-  background: linear-gradient(145deg, #ef8a2e, #c65b18);
-  box-shadow: 0 14px 28px rgba(198, 91, 24, 0.24);
+  background: linear-gradient(145deg, #fffdf9, #fff1dd);
+  border: 1px solid rgba(217, 119, 6, 0.28);
+  box-shadow: 0 12px 24px rgba(198, 91, 24, 0.16);
+}
+
+.logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
 }
 
 .brand-copy {
@@ -531,4 +540,119 @@ a:hover {
   display: block;
   margin-top: 3px;
   opacity: 0.86;
+}
+
+.detect-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 119, 6, 0.32);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background 0.18s ease, transform 0.15s ease, opacity 0.18s ease;
+}
+
+.detect-btn:hover:not(:disabled) {
+  background: #ffe5c2;
+}
+
+.detect-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
+
+.detect-btn.is-spinning svg {
+  animation: popup-spin 0.9s linear infinite;
+}
+
+@keyframes popup-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.auto-all-panel {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.8);
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.auto-all-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--accent-strong);
+}
+
+.auto-all-sub {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--success);
+}
+
+.auto-all-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(231, 220, 203, 0.75);
+  font-size: 11px;
+}
+
+.auto-all-row-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.auto-all-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  background: var(--warning);
+}
+
+.auto-all-dot.ok {
+  background: var(--success);
+}
+
+.auto-all-name {
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.auto-all-meta {
+  color: var(--muted);
+  font-size: 10.5px;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.auto-all-empty {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.auto-all-empty strong {
+  color: var(--warning);
 }

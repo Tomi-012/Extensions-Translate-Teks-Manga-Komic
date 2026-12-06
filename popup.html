@@ -19,23 +19,11 @@
       <div class="header">
         <div class="brand">
           <div class="logo">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="white"
-              stroke-width="2.5"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            >
-              <path d="M5 8l6 6" />
-              <path d="M4 14h6" />
-              <path d="M2 5h12" />
-              <path d="M7 2h1" />
-              <path d="M22 22l-5-10-5 10" />
-              <path d="M14 18h6" />
-            </svg>
+            <img
+              src="icons/icon128.png"
+              alt="Screen Translator Pro"
+              class="logo-img"
+            />
           </div>
           <div class="brand-copy">
             <span class="title">Screen Translator</span>
@@ -44,12 +32,12 @@
             </div>
           </div>
         </div>
-        <div class="version">v2.2</div>
+        <div class="version">v2.3.1</div>
       </div>
 
       <div class="content">
         <div class="form-group">
-          <label>Translate To</label>
+          <label for="target-language">Translate To</label>
           <div class="select-wrapper">
             <select id="target-language"></select>
             <div class="select-arrow">
@@ -86,7 +74,7 @@
               <div class="toggle-info">
                 <div class="toggle-title">Translate Images</div>
                 <div class="toggle-desc">
-                  Bubble dari screenshot manga/komik
+                  Bubble presisi dari screenshot manga/komik
                 </div>
               </div>
             </label>
@@ -111,7 +99,7 @@
         <div class="divider"></div>
 
         <div class="form-group">
-          <label>AI Provider</label>
+          <label for="provider-select">AI Provider</label>
           <div class="select-wrapper">
             <select id="provider-select"></select>
             <div class="select-arrow">
@@ -132,9 +120,9 @@
           <div id="provider-info" class="info-text"></div>
         </div>
 
-        <div class="form-group">
+        <div id="api-key-group" class="form-group">
           <div class="label-row">
-            <label>API Key</label>
+            <label for="api-key-input">API Key</label>
             <a id="get-api-key-link" href="#" target="_blank" rel="noreferrer"
               >Get Key</a
             >
@@ -186,6 +174,54 @@
             </button>
           </div>
           <div id="api-key-status" class="status-text"></div>
+        </div>
+
+        <div id="auto-all-panel" class="auto-all-panel" style="display: none;"></div>
+
+        <div class="form-group">
+          <div class="label-row">
+            <label for="model-select">Model Vision Terdeteksi</label>
+            <button
+              id="detect-models-btn"
+              type="button"
+              class="detect-btn"
+              title="Deteksi ulang & uji kecepatan model Vision aktif (<30d)"
+            >
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="23 4 23 10 17 10"></polyline>
+                <polyline points="1 20 1 14 7 14"></polyline>
+                <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+              </svg>
+              <span id="detect-models-label">Deteksi Model</span>
+            </button>
+          </div>
+          <div class="select-wrapper">
+            <select id="model-select"></select>
+            <div class="select-arrow">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </div>
+          </div>
+          <div id="model-status" class="model-status"></div>
         </div>
       </div>
 
