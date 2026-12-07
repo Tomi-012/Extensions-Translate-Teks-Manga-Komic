@@ -18,15 +18,15 @@ const RATE_LIMIT_COOLDOWN_MS = 5 * 60 * 1000;     // 5 menit
 const RATE_LIMIT_MAX_COOLDOWN_MS = 15 * 60 * 1000;// 15 menit bila berulang
 const TRANSIENT_COOLDOWN_MS = 90 * 1000;          // 90 detik
 
-// PNG RGB 24-bit (300x71px, 412 bytes) berisi teks tajam kontras tinggi: "MANGA 42"
-// Digunakan untuk Live Vision Image Probe agar 100% terbukti model benar-benar bisa membaca gambar.
+// PNG 240x180 2-bubble grounding calibration probe:
+// Bubble A: [50, 580, 290, 950] ("ALPHA 12"), Bubble B: [680, 50, 930, 440] ("MANGA 42")
 export const PROBE_VISION_IMAGE_BASE64 =
-  'iVBORw0KGgoAAAANSUhEUgAAASwAAABHCAIAAAAyW+0PAAABY0lEQVR42u3UQQ6DMAxFQW7A/U9b1myQquTHDszbtpVJ6uH4SSrtcAUShBKEkiCUIJQEoQShJAglCCVBKEEoCUIJQkkQShBKglCCUFJjhOe9qt8+9/ETVQ1a1gsuB0IIIYQQQgghhBBCCCGEEEIIAw898uUqG8sesupEVfudU7fjOxdCCCGEEEIIIYQQQgghhBBCCAMIJ37ac2WbnGjHPatas54XCyGEEEIIIYQQQgghhBBCCCGEOyMcKSc2p33ioNzVVe137iGX3QaEEEIIIYQQQgghhBBCCCGEEOYvq+qiDVozaNn2514cVeeF0CAIIWQDQgghNAhCCNmAEEIIDWqzlD2XEEKDIITQyhoEIYQGQQihlTUIQghfurLnP31tR5tc+8Q/BUIIIYQQQgghhBBCCCGEEEIIZyCUNB6EEoQShJIglCCUBKEEoSQIJQglQShBKAlCCUJJEEoQSoJQglBSuAuGwox9gggfqgAAAABJRU5ErkJggg==';
+  'iVBORw0KGgoAAAANSUhEUgAAAPAAAAC0BAMAAABYsrzbAAAAMFBMVEX////39/fr7vLn5+fX3OTKysqzs7OHh4dYWFhEREQlJSUXFxcPFyoNDQ0DAwMAAAC3EgM+AAAD8ElEQVR42u2cQYgbZRTHf5OZpNtsXEaoHry4lC7eZIRSinpISyliKYzVltqCDOzBoofd07LgYQNFLT0ZEASLMLeC4roeKriCnYtI2y3dHrVa4tnDhppM2zTNeEiySVO139A33WV9c8iGj4/85s335j8vL99/rQNszOF0agCTT/w1t0EBK1jBWxDsiH3Sl0azjolHfDbl6UmBi6YTw95fS0irz9AoG0wrRcz3wPtFtLcYGnGhFMUVSa0OMePS6C+K1Bo3TCeWRZOrmGZyRTTictpLo1qt4K0HltHqscpu47krdypydXUqAenc3DprPNOEix5MJJ3zrLmsucw0AViYZe+N05mBJ+311DkeDA+9VoF3d81lBbZPfOd1391yPpkcHpoLyZ/c03QzAjsT19efFe4DQz/XsL6+crWeVcTtWi/iiXZQYy1x+0MfQOvtwqtZXeqjX3x1tH/LnA9Hhzj1eVZgb6bZy65b9gl42qoPDbHt7EJG4JwPBe9fh+bP1DMC55+zrG/LXEsao0MAzuxCMnxWTm4nAI/3OgZg34fopQfTbTBkr99LXaJMXV0MUzwk4kALAQUreFOCI9OJJVFwvHHfFktpL41QD2SsYtyK6JbVcv3qUmTYfHmnO1+qwRaEpZVU6SC1xsbpFUjfx3OkaynK9TKPmWaDSqaCtQeC/raoyaVgBStYtVq1WsEKVrCCVatVqxWsYAWrVqtWa3IpWMEKVq1WrVawghWsWv0/0urB5oRiaHaq3b1+cmtsyjWfaAgOszG+PNLTVgTDrZUrhIFgxKEpl90yIef6ATdSGH1CyTUuI+6pMgFXyMxX9YiIG1mYqjanRbS3vzrdsZPH3pXd0+qUx02tqxWs4E0Kfj4pb0sqFBKfp2LGa+xd/N6nb9La3hw1aQlG7OWAHB44Ljgfv3Hww3Xf1txDJi058EX3mQj2nJuGfAD5l4+c3NU3aeVnHjJpyWn1n/7aKuz7fQfcmD7HwV+/KbyCM3G9vApTy4cHJi1pre5MuXUL76PT8Nt+mLxK633sdm0fML10eGDSktbqJPdijfzrVy74tD7zgUKSuF2TVuG9JUZNWnJrfO+vQ2AXEt+DH31WDwx8W/bY7eLsiElLDpxcSGAKmIblt7j87KEX/sukJXg71TpwpGqN74BWxL2fFn+52+yatG5b2+NPR0xaguD6D+Ct0rYhWaI9v7h8yr4PkTdi0hL+7xh/BFQBaBXwqVa59Ga3pKwC3BnH0oeEgrWu1rr6H8AlMrCRiX8/jiUvdSTvIjMBxyk+LkKy6xOwgmm7KZZ8OsUYk0UCHqxx8ERTawhs3BsVaqLqb4taCChYwQre/OC/AcKTCBZNiWdkAAAAAElFTkSuQmCC';
 
 export const PROBE_VISION_IMAGE_DATA_URL = `data:image/png;base64,${PROBE_VISION_IMAGE_BASE64}`;
 
 export const PROBE_VISION_PROMPT =
-  'Read the exact text written inside this image. Reply ONLY with the exact text you see.';
+  'Locate both speech bubbles in this image and return ONLY a JSON array: [{"text":"exact text","box_2d":[ymin,xmin,ymax,xmax]}] with integer coordinates 0..1000 (ymin=top, xmin=left, ymax=bottom, xmax=right). No markdown.';
 
 // ==================== KONFIGURASI ENDPOINT PROVIDER (0 MODEL HARDCODE) ====================
 
@@ -569,6 +569,8 @@ export function shouldExcludeModel(providerId, modelId, rawEntry = null) {
     if (ctx > 0 && ctx < 4096) return true;
   }
 
+  if (/omni/i.test(id)) return true;
+
   for (const pattern of EXCLUDE_PATTERNS) {
     if (pattern.test(id)) return true;
   }
@@ -1073,13 +1075,68 @@ function extractProbeMeta(chatType, data) {
  * Validasi ketat hasil Live Vision Probe terhadap gambar uji "MANGA 42".
  * Memastikan model benar-benar menerima gambar dan berhasil membaca teks di dalamnya.
  */
+function computeProbeIoU(a, b) {
+  const iy1 = Math.max(a[0], b[0]);
+  const ix1 = Math.max(a[1], b[1]);
+  const iy2 = Math.min(a[2], b[2]);
+  const ix2 = Math.min(a[3], b[3]);
+  if (iy2 <= iy1 || ix2 <= ix1) return 0;
+  const inter = (iy2 - iy1) * (ix2 - ix1);
+  const areaA = Math.max(1, (a[2] - a[0]) * (a[3] - a[1]));
+  const areaB = Math.max(1, (b[2] - b[0]) * (b[3] - b[1]));
+  return inter / (areaA + areaB - inter);
+}
+
+function normalizeProbeBox(rawBox) {
+  if (!Array.isArray(rawBox) || rawBox.length < 4) return null;
+  const nums = rawBox.slice(0, 4).map(v => Number.parseFloat(v));
+  if (nums.some(v => !Number.isFinite(v))) return null;
+  const maxVal = Math.max(...nums);
+  const scale = maxVal <= 1.05 && maxVal > 0 ? 1000 : maxVal <= 100.5 ? 10 : 1;
+  return nums.map(v => v * scale);
+}
+
+function extractCalibrationItems(rawText) {
+  const cleaned = String(rawText || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<\/?think>/gi, '')
+    .replace(/```json|```/gi, '')
+    .trim();
+  const candidates = [];
+  const arrMatch = cleaned.match(/\[[\s\S]*\]/);
+  if (arrMatch) candidates.push(arrMatch[0]);
+  candidates.push(cleaned);
+  for (const c of candidates) {
+    try {
+      const parsed = JSON.parse(c);
+      if (Array.isArray(parsed)) return parsed.filter(x => x && typeof x === 'object');
+      if (parsed && typeof parsed === 'object') {
+        const arr = parsed.items || parsed.bubbles || parsed.blocks || parsed.data;
+        if (Array.isArray(arr)) return arr.filter(x => x && typeof x === 'object');
+      }
+    } catch {
+      // try individual JSON objects
+    }
+  }
+  const objs = [];
+  const objRegex = /\{[^{}]*"box_2d"\s*:\s*\[[^\]]+\][^{}]*\}/g;
+  let m;
+  while ((m = objRegex.exec(cleaned)) !== null) {
+    try {
+      objs.push(JSON.parse(m[0]));
+    } catch {
+      // skip
+    }
+  }
+  return objs;
+}
+
 export function validateVisionProbeOutput(text, fromReasoning = false) {
   const raw = String(text || '').trim();
   if (!raw) {
     return { ok: false, reason: 'Respon kosong dari model' };
   }
 
-  // Tolak error terselubung yang dikembalikan dengan HTTP 200
   if (
     /insufficient balance|insufficient credit|rate[_ ]?limit|too many requests|quota exceeded|model is loading|currently loading|service unavailable|unauthorized|invalid api key|access denied|payment required|model not found|cannot (?:see|view|process|read) (?:the )?image|don'?t have the ability to (?:see|view|process)|unable to (?:see|view|process) images?|do not support image/i.test(
       raw
@@ -1088,33 +1145,52 @@ export function validateVisionProbeOutput(text, fromReasoning = false) {
     return { ok: false, reason: `Respon menolak gambar / error terselubung: ${raw.slice(0, 90)}` };
   }
 
-  const hadThinkBlock = /<think>/i.test(raw);
-  const cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<\/?think>/gi, '').trim();
-  const effective = cleaned || raw;
-
-  // Tolak output guard/moderation
+  const effective = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/<\/?think>/gi, '').trim() || raw;
   if (/^(?:safe|unsafe|benign|harmful|ok|yes|no)\b[.!]?$/i.test(effective)) {
     return { ok: false, reason: `Model tidak membaca gambar (${effective.slice(0, 40)})` };
   }
 
-  // Tolak halusinasi / jawaban bertele-tele yang gagal mengikuti instruksi OCR singkat
-  if (!fromReasoning && !hadThinkBlock && effective.length > 260) {
-    return { ok: false, reason: 'Output probe terlalu panjang / tidak mengikuti instruksi OCR' };
+  const items = extractCalibrationItems(effective);
+  const gtAlpha = [50, 580, 290, 950];
+  const gtManga = [680, 50, 930, 440];
+  let boxAlpha = null;
+  let boxManga = null;
+
+  for (const item of items) {
+    const txt = String(item.text || item.original || item.translation || item.label || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const coords = normalizeProbeBox(item.box_2d || item.box2d || item.bbox || item.box);
+    if (!coords) continue;
+    if (!boxAlpha && txt.includes('ALPHA') && txt.includes('12')) boxAlpha = coords;
+    else if (!boxManga && txt.includes('MANGA') && txt.includes('42')) boxManga = coords;
   }
 
-  // Cek apakah model benar-benar membaca "MANGA" dan "42" dari gambar PNG uji
-  const normalized = effective.toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const hasManga = normalized.includes('MANGA') || /M\s*A\s*N\s*G\s*A/i.test(effective);
-  const has42 = normalized.includes('42') || /\b42\b/.test(effective);
-
-  if (!hasManga || !has42) {
+  if (!boxAlpha || !boxManga) {
     return {
       ok: false,
-      reason: `Gagal membaca teks gambar uji "MANGA 42": "${effective.slice(0, 70)}"`
+      reason: `Gagal kalibrasi 2-bubble JSON ("ALPHA 12" & "MANGA 42"): "${effective.slice(0, 80)}"`
     };
   }
 
-  return { ok: true, answer: effective };
+  const iouYx = (computeProbeIoU(boxAlpha, gtAlpha) + computeProbeIoU(boxManga, gtManga)) / 2;
+  const swapA = [boxAlpha[1], boxAlpha[0], boxAlpha[3], boxAlpha[2]];
+  const swapM = [boxManga[1], boxManga[0], boxManga[3], boxManga[2]];
+  const iouXy = (computeProbeIoU(swapA, gtAlpha) + computeProbeIoU(swapM, gtManga)) / 2;
+  const bestIoU = Math.max(iouYx, iouXy);
+
+  if (bestIoU < 0.65) {
+    return {
+      ok: false,
+      reason: `Grounding box kurang presisi (IoU=${bestIoU.toFixed(2)} < 0.65)`
+    };
+  }
+
+  const coordOrder = iouXy > iouYx + 0.15 ? 'xy' : 'yx';
+  return {
+    ok: true,
+    answer: effective,
+    coordOrder,
+    groundingIoU: Math.round(bestIoU * 1000) / 1000
+  };
 }
 
 function buildVisionProbeRequest(cfg, apiKey, modelEntry, opts = {}) {
@@ -1268,7 +1344,9 @@ export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs 
         status: 'verified',
         latencyMs,
         speedTier: classifySpeedTier(latencyMs),
-        resolvedChatUrl: activeChatUrl
+        resolvedChatUrl: activeChatUrl,
+        coordOrder: check.coordOrder || 'yx',
+        groundingIoU: check.groundingIoU || 0.75
       };
     }
     return {
@@ -1480,14 +1558,20 @@ export async function clearProviderCache(providerId = null) {
   }
 }
 
+function computeEffectiveScore(model, rawLat) {
+  const lat = Number.isFinite(rawLat) && rawLat > 0 ? rawLat : PROBE_HARD_MAX_MS;
+  const iou = Number.isFinite(model?.groundingIoU) && model.groundingIoU > 0.1 ? model.groundingIoU : 0.75;
+  return lat / (iou * iou * iou * iou);
+}
+
 export function sortModelsByLatencyAsc(models, statsMap = null) {
   if (!Array.isArray(models) || models.length <= 1) return models;
   return models.sort((a, b) => {
     const rawLatA = statsMap?.[a.id]?.latencyMs || a.latencyMs;
     const rawLatB = statsMap?.[b.id]?.latencyMs || b.latencyMs;
-    const latA = Number.isFinite(rawLatA) && rawLatA > 0 ? rawLatA : PROBE_HARD_MAX_MS;
-    const latB = Number.isFinite(rawLatB) && rawLatB > 0 ? rawLatB : PROBE_HARD_MAX_MS;
-    if (latA !== latB) return latA - latB;
+    const scoreA = computeEffectiveScore(a, rawLatA);
+    const scoreB = computeEffectiveScore(b, rawLatB);
+    if (scoreA !== scoreB) return scoreA - scoreB;
     return (b.qualityScore || 0) - (a.qualityScore || 0);
   });
 }
@@ -1660,7 +1744,7 @@ export async function getCachedEntry(providerId, apiKey) {
   const pid = String(providerId || '').toLowerCase();
   const cache = await storageGet(STORAGE_KEYS.VISION_MODELS_CACHE, {});
   const entry = cache[pid];
-  if (!entry || !Array.isArray(entry.models)) return null;
+  if (!entry || !Array.isArray(entry.models) || entry.calibrationVersion !== 4) return null;
   const fp = getKeyFingerprint(apiKey);
   if (fp && entry.keyFp && entry.keyFp !== fp) return null;
 
@@ -1964,6 +2048,8 @@ export async function discoverModels(providerId, apiKey, options = {}) {
                 entry.latencyMs = res.latencyMs;
                 entry.speedTier = res.speedTier || classifySpeedTier(res.latencyMs);
                 entry.resolvedChatUrl = res.resolvedChatUrl || effectiveCfg.chatUrl(cleanKey, entry.id);
+                entry.coordOrder = res.coordOrder || 'yx';
+                entry.groundingIoU = res.groundingIoU || 0.75;
                 if (activeRegion.name) entry.region = activeRegion.name;
                 verifiedList.push(entry);
                 await reportModelSuccess(pid, cleanKey, entry.id, res.latencyMs);
@@ -2054,6 +2140,7 @@ export async function discoverModels(providerId, apiKey, options = {}) {
           region: activeRegion.name || null,
           regionLabel: activeRegion.label || null,
           fetchedAt: now,
+          calibrationVersion: 4,
           probed: shouldProbe,
           strictVerified: shouldProbe,
           totalRaw: parsed.totalRaw,
@@ -2171,11 +2258,11 @@ export async function getOrderedCandidates(providerId, apiKey, options = {}) {
     return Number.isFinite(lat) && lat > 0 ? lat : PROBE_HARD_MAX_MS;
   };
 
-  // Urutkan berdasarkan kecepatan respon TERCEPAT paling atas (< 30d)
+  // Urutkan berdasarkan effectiveScore = latencyMs / (groundingIoU^2)
   healthy.sort((a, b) => {
-    const latA = getLatency(a);
-    const latB = getLatency(b);
-    if (latA !== latB) return latA - latB;
+    const scoreA = computeEffectiveScore(a, getLatency(a));
+    const scoreB = computeEffectiveScore(b, getLatency(b));
+    if (scoreA !== scoreB) return scoreA - scoreB;
     return (b.qualityScore || 0) - (a.qualityScore || 0);
   });
   cooling.sort((a, b) => a.until - b.until);
@@ -2183,7 +2270,9 @@ export async function getOrderedCandidates(providerId, apiKey, options = {}) {
   let ordered = healthy.map(m => ({
     id: m.id,
     latencyMs: getLatency(m),
-    resolvedChatUrl: m.resolvedChatUrl || null
+    resolvedChatUrl: m.resolvedChatUrl || null,
+    coordOrder: m.coordOrder || 'yx',
+    groundingIoU: m.groundingIoU || 0.75
   }));
 
   if (ordered.length > 1 && isRoundRobin) {
@@ -2199,7 +2288,9 @@ export async function getOrderedCandidates(providerId, apiKey, options = {}) {
       ...cooling.map(c => ({
         id: c.model.id,
         latencyMs: getLatency(c.model),
-        resolvedChatUrl: c.model.resolvedChatUrl || null
+        resolvedChatUrl: c.model.resolvedChatUrl || null,
+        coordOrder: c.model.coordOrder || 'yx',
+        groundingIoU: c.model.groundingIoU || 0.75
       }))
     ];
   }
@@ -2437,6 +2528,8 @@ export async function resolveMultiProviderCandidates(apiKeysMap = {}, options = 
         latencyMs,
         qualityScore: m.qualityScore || 0,
         resolvedChatUrl: m.resolvedChatUrl || null,
+        coordOrder: m.coordOrder || 'yx',
+        groundingIoU: m.groundingIoU || 0.75,
         coolingUntil
       });
     }
@@ -2446,7 +2539,9 @@ export async function resolveMultiProviderCandidates(apiKeysMap = {}, options = 
   const cooling = pool.filter(c => c.coolingUntil > 0).sort((a, b) => a.coolingUntil - b.coolingUntil);
 
   const sortBySpeed = (a, b) => {
-    if (a.latencyMs !== b.latencyMs) return a.latencyMs - b.latencyMs;
+    const scoreA = computeEffectiveScore(a, a.latencyMs);
+    const scoreB = computeEffectiveScore(b, b.latencyMs);
+    if (scoreA !== scoreB) return scoreA - scoreB;
     return b.qualityScore - a.qualityScore;
   };
 
@@ -2489,11 +2584,13 @@ export async function resolveMultiProviderCandidates(apiKeysMap = {}, options = 
     throw new Error('Tidak ada model Vision aktif (<30d) di seluruh provider yang tersambung. Klik "Deteksi Semua" di Pengaturan.');
   }
 
-  return ordered.map(({ provider, apiKey, model, latencyMs, resolvedChatUrl }) => ({
+  return ordered.map(({ provider, apiKey, model, latencyMs, resolvedChatUrl, coordOrder, groundingIoU }) => ({
     provider,
     apiKey,
     model,
     latencyMs,
-    resolvedChatUrl
+    resolvedChatUrl,
+    coordOrder,
+    groundingIoU
   }));
 }

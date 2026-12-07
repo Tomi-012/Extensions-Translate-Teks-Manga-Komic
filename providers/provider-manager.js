@@ -198,7 +198,9 @@ export async function visionAutoAll(imageBase64, prompt, apiKeysMap = {}, mode =
           content,
           provider: item.provider,
           model: item.model,
-          latencyMs: Date.now() - started
+          latencyMs: Date.now() - started,
+          coordOrder: item.coordOrder || 'yx',
+          groundingIoU: item.groundingIoU || 1.0
         };
       }
       throw new Error('Empty response');

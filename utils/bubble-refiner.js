@@ -142,8 +142,8 @@ function computeNeighborBarrier(selfIdx, rawBoxes, imgW, imgH) {
     const dx = Math.abs(oCx - myCx);
     const dy = Math.abs(oCy - myCy);
 
-    // Pasang pagar simetris di sumbu pemisah dominan antara dua bubble yang berdekatan
-    if (vertOverlap > -Math.max(24, myH * 0.25) && dx >= dy * 0.7) {
+    // Pasang pagar simetris di sumbu pemisah dominan hanya jika benar-benar sejajar (hindari diagonal wall!)
+    if (vertOverlap > Math.min(myH, oH) * 0.22 && dx >= dy * 0.55) {
       if (oCx > myCx) {
         const midX = Math.floor((me.x2 + other.x1) / 2);
         const safeMid = Math.max(Math.round(myCx + 8), midX - 1);
@@ -153,7 +153,7 @@ function computeNeighborBarrier(selfIdx, rawBoxes, imgW, imgH) {
         const safeMid = Math.min(Math.round(myCx - 8), midX + 1);
         if (safeMid > limitX1) limitX1 = safeMid;
       }
-    } else if (horizOverlap > -Math.max(24, myW * 0.25) && dy > dx * 0.7) {
+    } else if (horizOverlap > Math.min(myW, oW) * 0.22 && dy > dx * 0.55) {
       if (oCy > myCy) {
         const midY = Math.floor((me.y2 + other.y1) / 2);
         const safeMid = Math.max(Math.round(myCy + 8), midY - 1);
@@ -723,7 +723,7 @@ export function refineBlocksWithImageData(blocks, imageData) {
     const bgColor = rgbToHex(bg.r, bg.g, bg.b);
     const fallbackTextColor = bg.isDark ? '#f8fafc' : '#111111';
 
-    if (isFloatingOrSfx && bg.purity < 0.65) {
+    if (shape === 'sfx' && bg.purity < 0.65) {
       return {
         ...block,
         bgColor: 'transparent',
@@ -788,7 +788,7 @@ export function refineBlocksWithImageData(blocks, imageData) {
       };
       outerBubbleBoxPx = innerBound;
 
-      isElliptical = !bubbleInfo.isRectangular && bubbleInfo.fillRatio >= 0.68 && (shape === 'bubble' || shape === 'thought');
+      isElliptical = !bubbleInfo.isRectangular && !bubbleInfo.touchedBarrier && bubbleInfo.fillRatio >= 0.68 && (shape === 'bubble' || shape === 'thought');
 
       if (isElliptical) {
         const ew = innerBound.x2 - innerBound.x1 + 1;
@@ -825,6 +825,14 @@ export function refineBlocksWithImageData(blocks, imageData) {
       }
 
       finalBoxPx = bubbleInfo.isRectangular || isElliptical ? { ...innerBound } : { ...safeBoxPx };
+      if (inkBoxPx && shape !== 'sfx') {
+        finalBoxPx = {
+          x1: clamp(Math.min(finalBoxPx.x1, inkBoxPx.x1 - 4), barrier.x1, finalBoxPx.x1),
+          y1: clamp(Math.min(finalBoxPx.y1, inkBoxPx.y1 - 4), barrier.y1, finalBoxPx.y1),
+          x2: clamp(Math.max(finalBoxPx.x2, inkBoxPx.x2 + 4), finalBoxPx.x2, barrier.x2),
+          y2: clamp(Math.max(finalBoxPx.y2, inkBoxPx.y2 + 4), finalBoxPx.y2, barrier.y2)
+        };
+      }
     } else if (inkAnalysis?.inkBox) {
       // Open / borderless / leaked bubble: KETAT di sekitar tinta asli (+ padding kecil 4px),
       // TIDAK PERNAH meledak menelan wajah karakter atau bubble sebelah!
@@ -856,7 +864,13 @@ export function refineBlocksWithImageData(blocks, imageData) {
     const inkPct = pxBoxToPercent(inkBoxPx, imgW, imgH);
     const outerPct = outerBubbleBoxPx ? pxBoxToPercent(outerBubbleBoxPx, imgW, imgH) : null;
 
-    const effectiveBgColor = bg.purity >= 0.34 ? bgColor : 'transparent';
+    const isSfx = shape === 'sfx';
+    const effectiveBgColor = bg.purity >= 0.34
+      ? bgColor
+      : (isSfx ? 'transparent' : (bg.isDark ? '#111827' : '#f9fafb'));
+    if (!isClosedBubble && !isSfx && bg.purity < 0.36) {
+      isElliptical = false;
+    }
 
     return {
       ...block,

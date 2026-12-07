@@ -439,7 +439,7 @@
     const innerH = Math.max(10, boxH - padY * 2);
 
     const minWholeWordFont = 7.5;
-    const minEmergencyFont = 6.5;
+    const minEmergencyFont = 3.5;
     const fontScale = Number.isFinite(block.fontScale) ? block.fontScale : 1.0;
 
     let naturalCap;
@@ -502,7 +502,29 @@
   function resolveFinalPixelOverlaps(items) {
     if (!Array.isArray(items) || items.length < 2) return items || [];
 
-    const rects = items.map(it => ({
+    // Deduplicate nested / near-duplicate items with identical or substring text
+    const deduped = [];
+    for (const it of items) {
+      const x1 = it.left, y1 = it.top, x2 = it.left + it.width, y2 = it.top + it.height;
+      const area = Math.max(1, it.width * it.height);
+      const normTxt = String(it.block?.translation || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const dupIdx = deduped.findIndex(k => {
+        const kx1 = k.left, ky1 = k.top, kx2 = k.left + k.width, ky2 = k.top + k.height;
+        const ox = Math.max(0, Math.min(x2, kx2) - Math.max(x1, kx1));
+        const oy = Math.max(0, Math.min(y2, ky2) - Math.max(y1, ky1));
+        const ratio = (ox * oy) / Math.min(area, Math.max(1, k.width * k.height));
+        if (ratio <= 0.72) return false;
+        const kTxt = String(k.block?.translation || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        return !normTxt || !kTxt || normTxt === kTxt || normTxt.includes(kTxt) || kTxt.includes(normTxt);
+      });
+      if (dupIdx === -1) {
+        deduped.push(it);
+      } else if (String(it.block?.translation || '').length > String(deduped[dupIdx].block?.translation || '').length) {
+        deduped[dupIdx] = it;
+      }
+    }
+
+    const rects = deduped.map(it => ({
       x1: it.left,
       y1: it.top,
       x2: it.left + it.width,
@@ -512,7 +534,7 @@
     }));
 
     const gapPx = 3;
-    for (let pass = 0; pass < 4; pass++) {
+    for (let pass = 0; pass < 8; pass++) {
       let changed = false;
       for (let i = 0; i < rects.length; i++) {
         for (let j = i + 1; j < rects.length; j++) {
@@ -522,11 +544,6 @@
           const ox = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1);
           const oy = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1);
           if (ox <= 1 || oy <= 1) continue;
-
-          // Jika satu kotak adalah duplikat/hampir seluruhnya di dalam kotak lain (>82% overlap), abaikan pangkas destruktif
-          const areaA = Math.max(1, (a.x2 - a.x1) * (a.y2 - a.y1));
-          const areaB = Math.max(1, (b.x2 - b.x1) * (b.y2 - b.y1));
-          if ((ox * oy) / Math.min(areaA, areaB) > 0.82) continue;
 
           changed = true;
           if (ox < oy) {

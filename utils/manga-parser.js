@@ -14,7 +14,7 @@ DETECT ALL TEXT TYPES (DO NOT SKIP OR MERGE SEPARATE BUBBLES):
 - Small side-text, whispers, signs, headers, titles, writing on objects
 
 COORDINATE SYSTEM — CRITICAL (0 to 1000 integer scale):
-- Use "box_2d": [ymin, xmin, ymax, xmax] where every coordinate is an INTEGER from 0 to 1000.
+- Use "box_2d": [ymin, xmin, ymax, xmax] (Y FIRST, then X! Top-to-bottom first, left-to-right second) where every coordinate is an INTEGER from 0 to 1000.
   - 0 = top / left edge of the image.
   - 1000 = bottom / right edge of the image.
   - ymin < ymax and xmin < xmax.
@@ -372,13 +372,15 @@ function detectBatchCoordScale(items) {
   };
 }
 
-export function resolveGeometry(item, batchScale = null) {
-  // 1. Prioritas utama: box_2d = [ymin, xmin, ymax, xmax] (standar grounding 0..1000)
+export function resolveGeometry(item, batchScale = null, coordOrder = 'yx') {
+  // 1. Prioritas utama: box_2d = [ymin, xmin, ymax, xmax] (standar grounding 0..1000), atau [xmin, ymin, xmax, ymax] jika coordOrder === 'xy'
   const rawBox2d = getFirstDefinedValue(item, ['box_2d', 'box2d', 'region.box_2d', 'region.box2d']);
   if (Array.isArray(rawBox2d) && rawBox2d.length >= 4) {
     const vals = rawBox2d.slice(0, 4).map(coerceNumber);
     if (!vals.some(v => v === null)) {
-      const [ymin, xmin, ymax, xmax] = vals;
+      const [ymin, xmin, ymax, xmax] = coordOrder === 'xy'
+        ? [vals[1], vals[0], vals[3], vals[2]]
+        : vals;
       let div = 10;
       if (batchScale?.anyIsUnit || (Math.max(...vals) <= 1.0 && Math.max(...vals) > 0)) {
         div = 0.01;
@@ -512,7 +514,33 @@ function clampInt(value, min, max) {
   return Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : null;
 }
 
-export function parseMangaOutput(text) {
+function computeBlockIoU(a, b) {
+  const x1 = Math.max(a.x, b.x);
+  const y1 = Math.max(a.y, b.y);
+  const x2 = Math.min(a.x + a.width, b.x + b.width);
+  const y2 = Math.min(a.y + a.height, b.y + b.height);
+  if (x2 <= x1 || y2 <= y1) return 0;
+  const inter = (x2 - x1) * (y2 - y1);
+  const union = a.width * a.height + b.width * b.height - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+function deduplicateParsedBlocks(blocks) {
+  if (blocks.length <= 1) return blocks;
+  const kept = [];
+  for (const b of blocks) {
+    const dupIdx = kept.findIndex(k => computeBlockIoU(k, b) > 0.78);
+    if (dupIdx === -1) {
+      kept.push(b);
+    } else if ((b.translation || '').length > (kept[dupIdx].translation || '').length) {
+      kept[dupIdx] = b;
+    }
+  }
+  return kept;
+}
+
+export function parseMangaOutput(text, options = {}) {
+  const coordOrder = options?.coordOrder === 'xy' ? 'xy' : 'yx';
   if (!text) {
     return { blocks: [], wasTruncated: false, rawCount: 0 };
   }
@@ -551,7 +579,7 @@ export function parseMangaOutput(text) {
         ]);
         if (!translation) return null;
 
-        const geometry = resolveGeometry(item, batchScale);
+        const geometry = resolveGeometry(item, batchScale, coordOrder);
         if (!geometry) return null;
 
         const original = getFirstTextValue(item, [
@@ -603,7 +631,7 @@ export function parseMangaOutput(text) {
       .filter(Boolean);
 
     return {
-      blocks: validItems,
+      blocks: deduplicateParsedBlocks(validItems),
       wasTruncated,
       rawCount: arr.length
     };

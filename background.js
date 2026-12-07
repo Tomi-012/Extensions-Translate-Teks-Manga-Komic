@@ -198,6 +198,10 @@ function hasUsableGeometry(blocks) {
     const uniqueCoords = new Set(blocks.map(b => `${Math.round(b.x)},${Math.round(b.y)}`));
     if (uniqueCoords.size === 1) return false;
   }
+  const hasBloatedShortBox = blocks.some(
+    b => b.shape !== 'sfx' && b.width > 55 && String(b.translation || '').trim().length <= 20
+  );
+  if (hasBloatedShortBox) return false;
   return true;
 }
 
@@ -243,7 +247,7 @@ async function processTranslation(data) {
           allApiKeys,
           modelId
         );
-        const parseMeta = parseMangaOutput(res.content);
+        const parseMeta = parseMangaOutput(res.content, { coordOrder: res.coordOrder || 'yx' });
         const blocks = parseMeta.blocks || [];
 
         if (blocks.length === 0 && looksLikeNoTextResponse(res.content)) {
@@ -326,7 +330,9 @@ async function processTranslation(data) {
           currentModel
         );
 
-        const parseMeta = parseMangaOutput(rawContent);
+        const cachedEntry = await providerManager.getCachedProviderEntry(currentProvider, currentKey).catch(() => null);
+        const matchedModel = cachedEntry?.models?.find(m => m.id === currentModel) || cachedEntry?.models?.[0];
+        const parseMeta = parseMangaOutput(rawContent, { coordOrder: matchedModel?.coordOrder || 'yx' });
         const blocks = parseMeta.blocks || [];
 
         if (blocks.length === 0 && looksLikeNoTextResponse(rawContent)) {
