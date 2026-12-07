@@ -997,13 +997,22 @@ export function classifyError(message, statusCode = 0) {
 
 async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 20000) {
   const fetchFn = getFetch();
+  const externalSignal = options.signal || null;
+  if (externalSignal?.aborted) {
+    return { ok: false, status: 499, data: null, aborted: true, userAborted: true, error: 'Dibatalkan oleh pengguna' };
+  }
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const { signal: _ignored, ...restOptions } = options;
     const response = await fetchFn(url, {
       cache: 'no-store',
-      ...options,
+      ...restOptions,
       signal: controller.signal
     });
     const text = await response.text();
@@ -1022,6 +1031,9 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 20000) {
       error: response.ok ? null : extractErrorText(data, response.status)
     };
   } catch (err) {
+    if (externalSignal?.aborted) {
+      return { ok: false, status: 499, data: null, aborted: true, userAborted: true, error: 'Dibatalkan oleh pengguna' };
+    }
     const isAbort = err?.name === 'AbortError' || /abort|timeout/i.test(err?.message || '');
     return {
       ok: false,
@@ -1032,6 +1044,9 @@ async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 20000) {
     };
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -1265,7 +1280,10 @@ function buildVisionProbeRequest(cfg, apiKey, modelEntry, opts = {}) {
   };
 }
 
-export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs = PROBE_HARD_MAX_MS) {
+export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs = PROBE_HARD_MAX_MS, signal = null) {
+  if (signal?.aborted) {
+    return { status: 'user_aborted', latencyMs: 0, error: 'Dibatalkan oleh pengguna' };
+  }
   const started = Date.now();
   const hardTimeout = Math.min(PROBE_HARD_MAX_MS, Math.max(5000, Number(timeoutMs) || PROBE_HARD_MAX_MS));
 
@@ -1273,9 +1291,12 @@ export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs 
   let req = buildVisionProbeRequest(cfg, apiKey, modelEntry, { chatUrlOverride: activeChatUrl });
   let resp = await fetchJsonWithTimeout(
     req.url,
-    { method: req.method, headers: req.headers, body: req.body },
+    { method: req.method, headers: req.headers, body: req.body, signal },
     hardTimeout
   );
+  if (resp.userAborted || signal?.aborted) {
+    return { status: 'user_aborted', latencyMs: Date.now() - started, error: 'Dibatalkan oleh pengguna' };
+  }
   let latencyMs = Date.now() - started;
 
   // Retry 1x jika HTTP 400 parameter mismatch (enable_thinking / max_completion_tokens)
@@ -1293,9 +1314,12 @@ export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs 
         req = buildVisionProbeRequest(cfg, apiKey, modelEntry, retryOpts);
         resp = await fetchJsonWithTimeout(
           req.url,
-          { method: req.method, headers: req.headers, body: req.body },
+          { method: req.method, headers: req.headers, body: req.body, signal },
           Math.min(hardTimeout, remainingMs)
         );
+        if (resp.userAborted || signal?.aborted) {
+          return { status: 'user_aborted', latencyMs: Date.now() - started, error: 'Dibatalkan oleh pengguna' };
+        }
         latencyMs = Date.now() - retryStarted;
       }
     }
@@ -1314,9 +1338,12 @@ export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs 
         req = buildVisionProbeRequest(cfg, apiKey, modelEntry, { chatUrlOverride: altUrl });
         const altResp = await fetchJsonWithTimeout(
           req.url,
-          { method: req.method, headers: req.headers, body: req.body },
+          { method: req.method, headers: req.headers, body: req.body, signal },
           Math.min(hardTimeout, remainingMs)
         );
+        if (altResp.userAborted || signal?.aborted) {
+          return { status: 'user_aborted', latencyMs: Date.now() - started, error: 'Dibatalkan oleh pengguna' };
+        }
         if (altResp.ok) {
           resp = altResp;
           activeChatUrl = altUrl;
@@ -1372,11 +1399,12 @@ export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs 
 async function runPool(items, concurrency, worker, options = {}) {
   const results = new Array(items.length);
   const abortOnAuthFail = options.abortOnAuthFail !== false;
+  const externalSignal = options.signal || null;
   let cursor = 0;
   let aborted = false;
 
   async function runner() {
-    while (!aborted) {
+    while (!aborted && !externalSignal?.aborted) {
       const idx = cursor++;
       if (idx >= items.length) break;
       const res = await worker(items[idx], idx);
@@ -2001,11 +2029,14 @@ export async function discoverModels(providerId, apiKey, options = {}) {
               waveBatch,
               options.probeConcurrency || effectiveCfg.probeConcurrency,
               async entry => {
+                if (options.signal?.aborted) {
+                  return { status: 'user_aborted' };
+                }
                 const prefix = getUpstreamPrefix(entry.id);
                 if (isPrefixTripped(prefix)) {
                   return { status: 'skipped_circuit' };
                 }
-                const res = await probeSingleVisionModel(effectiveCfg, cleanKey, entry, PROBE_HARD_MAX_MS);
+                const res = await probeSingleVisionModel(effectiveCfg, cleanKey, entry, PROBE_HARD_MAX_MS, options.signal);
                 if (usePrefixBreaker && res) {
                   const st = prefixStats.get(prefix) || { ok: 0, fail: 0 };
                   if (res.status === 'verified') st.ok++;
@@ -2014,8 +2045,11 @@ export async function discoverModels(providerId, apiKey, options = {}) {
                 }
                 return res;
               },
-              { abortOnAuthFail: !effectiveCfg.multiUpstream }
+              { abortOnAuthFail: !effectiveCfg.multiUpstream, signal: options.signal }
             );
+            if (options.signal?.aborted) {
+              return { ok: false, aborted: true, error: 'Dibatalkan oleh pengguna', models: [] };
+            }
 
             const waveVerified = probeResults.filter(r => r && r.status === 'verified').length;
             const waveNonAuth = probeResults.filter(r => r && r.status !== 'auth_failed' && r.status !== 'skipped_circuit').length;
@@ -2185,6 +2219,12 @@ export async function discoverModels(providerId, apiKey, options = {}) {
 }
 
 export async function ensureModels(providerId, apiKey, options = {}) {
+  if (options.signal?.aborted) {
+    const abortErr = new Error('Terjemahan dihentikan oleh pengguna.');
+    abortErr.name = 'UserAbortError';
+    abortErr.isUserAbort = true;
+    throw abortErr;
+  }
   const pid = String(providerId || '').toLowerCase();
   const cached = await getCachedEntry(pid, apiKey);
 
@@ -2207,7 +2247,8 @@ export async function ensureModels(providerId, apiKey, options = {}) {
     probe: options.probe !== false,
     targetVerified: options.targetVerified,
     maxProbeTotal: options.maxProbeTotal,
-    onProgress: options.onProgress
+    onProgress: options.onProgress,
+    signal: options.signal
   });
 }
 
@@ -2299,13 +2340,26 @@ export async function getOrderedCandidates(providerId, apiKey, options = {}) {
 }
 
 export async function resolveCandidateModels(providerId, apiKey, options = {}) {
+  if (options.signal?.aborted) {
+    const abortErr = new Error('Terjemahan dihentikan oleh pengguna.');
+    abortErr.name = 'UserAbortError';
+    abortErr.isUserAbort = true;
+    throw abortErr;
+  }
   const pid = String(providerId || '').toLowerCase();
   const res = await ensureModels(pid, apiKey, {
     probe: options.probe !== false,
     targetVerified: options.targetVerified,
     maxProbeTotal: options.maxProbeTotal,
-    onProgress: options.onProgress
+    onProgress: options.onProgress,
+    signal: options.signal
   });
+  if (options.signal?.aborted) {
+    const abortErr = new Error('Terjemahan dihentikan oleh pengguna.');
+    abortErr.name = 'UserAbortError';
+    abortErr.isUserAbort = true;
+    throw abortErr;
+  }
 
   if (!res.ok && (!res.models || res.models.length === 0)) {
     throw new Error(
@@ -2487,9 +2541,15 @@ export async function discoverAllConfiguredProviders(apiKeysMap = {}, options = 
 }
 
 export async function resolveMultiProviderCandidates(apiKeysMap = {}, options = {}) {
+  if (options.signal?.aborted) {
+    const abortErr = new Error('Terjemahan dihentikan oleh pengguna.');
+    abortErr.name = 'UserAbortError';
+    abortErr.isUserAbort = true;
+    throw abortErr;
+  }
   const valid = normalizeConfiguredProviders(apiKeysMap, options.providerLabels);
   if (valid.length === 0) {
-    throw new Error('Belum ada provider yang memiliki API key aktif. Isi minimal 1 API key di Pengaturan.');
+    throw new Error('Belum ada provider aktif yang memiliki API key. Aktifkan minimal 1 provider di Pengaturan.');
   }
 
   const mode = String(options.mode || 'auto').toLowerCase();
@@ -2497,8 +2557,14 @@ export async function resolveMultiProviderCandidates(apiKeysMap = {}, options = 
   const shouldProbe = options.probe !== false;
 
   await Promise.allSettled(
-    valid.map(item => ensureModels(item.provider, item.apiKey, { probe: shouldProbe }))
+    valid.map(item => ensureModels(item.provider, item.apiKey, { probe: shouldProbe, signal: options.signal }))
   );
+  if (options.signal?.aborted) {
+    const abortErr = new Error('Terjemahan dihentikan oleh pengguna.');
+    abortErr.name = 'UserAbortError';
+    abortErr.isUserAbort = true;
+    throw abortErr;
+  }
 
   const now = Date.now();
   const pool = [];

@@ -59,6 +59,9 @@ export async function getSettings() {
         return {
             ...DEFAULT_SETTINGS,
             ...stored,
+            disabledProviders: Array.isArray(stored.disabledProviders)
+                ? stored.disabledProviders.map(p => String(p).toLowerCase()).filter(Boolean)
+                : [],
             providerModels: {
                 ...(DEFAULT_SETTINGS.providerModels || {}),
                 ...(stored.providerModels || {})
@@ -66,8 +69,22 @@ export async function getSettings() {
         };
     } catch (error) {
         console.error('Failed to get settings:', error);
-        return { ...DEFAULT_SETTINGS, providerModels: {} };
+        return { ...DEFAULT_SETTINGS, disabledProviders: [], providerModels: {} };
     }
+}
+
+export function filterEnabledApiKeys(apiKeysMap = {}, disabledProviders = []) {
+    const disabled = new Set(
+        (Array.isArray(disabledProviders) ? disabledProviders : []).map(p => String(p).toLowerCase())
+    );
+    const out = {};
+    for (const [providerId, key] of Object.entries(apiKeysMap || {})) {
+        const pid = String(providerId || '').toLowerCase();
+        if (pid && key && !disabled.has(pid)) {
+            out[pid] = key;
+        }
+    }
+    return out;
 }
 
 export async function saveSettings(settings) {

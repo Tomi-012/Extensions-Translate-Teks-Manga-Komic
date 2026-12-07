@@ -160,6 +160,7 @@ export const DEFAULT_SETTINGS = {
   provider: 'openrouter',
   model: 'auto',
   providerModels: {},
+  disabledProviders: [],
   mode: 'ocr',
   yourLanguage: 'id',
   targetLanguage: 'id',

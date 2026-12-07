@@ -17,7 +17,9 @@ import {
   classifyProviderError,
   executeDirectModelRequest,
   buildVisionMessages,
-  buildTextTranslateMessages
+  buildTextTranslateMessages,
+  createUserAbortError,
+  isUserAbortError
 } from './common.js';
 import {
   isAutoAllProvider,
@@ -133,15 +135,16 @@ export async function getDynamicFallbackProviders(primaryProviderId, apiKeysMap 
     .map(s => s.provider);
 }
 
-export async function translate(providerId, text, targetLang, modelId, apiKey, sourceLang = 'auto') {
+export async function translate(providerId, text, targetLang, modelId, apiKey, sourceLang = 'auto', options = {}) {
   const providerModule = getProviderModule(providerId);
   if (!apiKey) {
     throw new Error(`${getProviderLabel(providerId)}: API key wajib diisi.`);
   }
 
   try {
-    return await providerModule.translate(text, targetLang, modelId || 'auto', apiKey, sourceLang);
+    return await providerModule.translate(text, targetLang, modelId || 'auto', apiKey, sourceLang, options);
   } catch (error) {
+    if (isUserAbortError(error, options?.signal)) throw createUserAbortError();
     console.error(`[ProviderManager] ${providerId} translate error:`, error);
     throw wrapProviderError(providerId, error, 'text');
   }
@@ -156,21 +159,21 @@ export async function vision(providerId, imageBase64, prompt, apiKey, modelId = 
   try {
     return await providerModule.vision(imageBase64, prompt, apiKey, modelId || 'auto', options);
   } catch (error) {
+    if (isUserAbortError(error, options?.signal)) throw createUserAbortError();
     console.error(`[ProviderManager] ${providerId} vision error:`, error);
     throw wrapProviderError(providerId, error, 'vision');
   }
 }
 
-/**
- * Mode Multi-Provider Auto (auto_all) untuk Vision OCR:
- * Menggabungkan seluruh provider dengan API key aktif, diurutkan dari model Vision tercepat (<30d)
- * dengan fallback otomatis atau Auto Round-Robin lintas provider.
- */
 export async function visionAutoAll(imageBase64, prompt, apiKeysMap = {}, mode = 'auto', options = {}) {
+  const signal = options?.signal || null;
+  if (signal?.aborted) throw createUserAbortError();
+
   const candidates = await resolveMultiProviderCandidates(apiKeysMap, {
     mode: mode === 'auto_round_robin' ? 'auto_round_robin' : 'auto',
     probe: true,
-    providerLabels: getProviderLabelMap()
+    providerLabels: getProviderLabelMap(),
+    signal
   });
 
   const messages = buildVisionMessages(imageBase64, prompt);
@@ -178,6 +181,7 @@ export async function visionAutoAll(imageBase64, prompt, apiKeysMap = {}, mode =
   let lastError = null;
 
   for (const item of candidates) {
+    if (signal?.aborted) throw createUserAbortError();
     if (skippedProviders.has(item.provider)) continue;
     const started = Date.now();
     try {
@@ -205,6 +209,7 @@ export async function visionAutoAll(imageBase64, prompt, apiKeysMap = {}, mode =
       }
       throw new Error('Empty response');
     } catch (err) {
+      if (isUserAbortError(err, signal)) throw createUserAbortError();
       const kind = await reportModelFailure(item.provider, item.apiKey, item.model, err, err?.status);
       lastError = err;
       if (kind === 'auth') {
@@ -218,14 +223,15 @@ export async function visionAutoAll(imageBase64, prompt, apiKeysMap = {}, mode =
   );
 }
 
-/**
- * Mode Multi-Provider Auto (auto_all) untuk Translate Text:
- */
-export async function translateAutoAll(text, targetLang, apiKeysMap = {}, mode = 'auto', sourceLang = 'auto') {
+export async function translateAutoAll(text, targetLang, apiKeysMap = {}, mode = 'auto', sourceLang = 'auto', options = {}) {
+  const signal = options?.signal || null;
+  if (signal?.aborted) throw createUserAbortError();
+
   const candidates = await resolveMultiProviderCandidates(apiKeysMap, {
     mode: mode === 'auto_round_robin' ? 'auto_round_robin' : 'auto',
     probe: true,
-    providerLabels: getProviderLabelMap()
+    providerLabels: getProviderLabelMap(),
+    signal
   });
 
   const messages = buildTextTranslateMessages(text, targetLang, sourceLang);
@@ -233,6 +239,7 @@ export async function translateAutoAll(text, targetLang, apiKeysMap = {}, mode =
   let lastError = null;
 
   for (const item of candidates) {
+    if (signal?.aborted) throw createUserAbortError();
     if (skippedProviders.has(item.provider)) continue;
     const started = Date.now();
     try {
@@ -242,7 +249,10 @@ export async function translateAutoAll(text, targetLang, apiKeysMap = {}, mode =
         item.model,
         messages,
         'text',
-        { chatUrlOverride: item.resolvedChatUrl || undefined }
+        {
+          ...options,
+          chatUrlOverride: item.resolvedChatUrl || undefined
+        }
       );
       if (content && content.trim().length > 0) {
         await reportModelSuccess(item.provider, item.apiKey, item.model, Date.now() - started);
@@ -250,6 +260,7 @@ export async function translateAutoAll(text, targetLang, apiKeysMap = {}, mode =
       }
       throw new Error('Empty response');
     } catch (err) {
+      if (isUserAbortError(err, signal)) throw createUserAbortError();
       const kind = await reportModelFailure(item.provider, item.apiKey, item.model, err, err?.status);
       lastError = err;
       if (kind === 'auth') {

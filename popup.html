@@ -120,6 +120,17 @@
           <div id="provider-info" class="info-text"></div>
         </div>
 
+        <div id="provider-enable-row" class="provider-enable-row" style="display: none;">
+          <div class="provider-enable-copy">
+            <span class="provider-enable-title">Aktifkan Provider Ini</span>
+            <span id="provider-enable-desc" class="provider-enable-desc">Aktif • Ikut dipanggil saat translate</span>
+          </div>
+          <label class="toggle-switch" title="Hidupkan atau matikan provider ini">
+            <input type="checkbox" id="provider-enabled-toggle" checked />
+            <span class="slider"></span>
+          </label>
+        </div>
+
         <div id="api-key-group" class="form-group">
           <div class="label-row">
             <label for="api-key-input">API Key</label>
@@ -177,6 +188,14 @@
         </div>
 
         <div id="auto-all-panel" class="auto-all-panel" style="display: none;"></div>
+
+        <details id="provider-manager-details" class="provider-manager-box">
+          <summary class="provider-manager-summary">
+            <span>Kelola Provider (ON / OFF)</span>
+            <span id="provider-active-badge" class="provider-active-badge">0/0 Aktif</span>
+          </summary>
+          <div id="provider-manager-list" class="provider-manager-list"></div>
+        </details>
 
         <div class="form-group">
           <div class="label-row">

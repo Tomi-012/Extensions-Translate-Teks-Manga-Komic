@@ -101,18 +101,40 @@ function extractChatContent(chatType, payload) {
   return '';
 }
 
-async function requestJson(url, options = {}, timeoutMs = 45000) {
+export function createUserAbortError() {
+  const err = new Error('Terjemahan dihentikan oleh pengguna.');
+  err.name = 'UserAbortError';
+  err.isUserAbort = true;
+  return err;
+}
+
+export function isUserAbortError(err, signal = null) {
+  return Boolean(err?.isUserAbort || err?.name === 'UserAbortError' || signal?.aborted);
+}
+
+async function requestJson(url, options = {}, timeoutMs = 45000, externalSignal = null) {
+  if (externalSignal?.aborted) {
+    throw createUserAbortError();
+  }
   const fetchFn = getFetch();
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const { signal: _ignored, ...restOptions } = options;
     const response = await fetchFn(url, {
       cache: 'no-store',
-      ...options,
+      ...restOptions,
       signal: controller.signal
     });
     const text = await response.text();
+    if (externalSignal?.aborted) {
+      throw createUserAbortError();
+    }
     let payload = null;
     if (text) {
       try {
@@ -130,6 +152,9 @@ async function requestJson(url, options = {}, timeoutMs = 45000) {
     }
     return payload ?? {};
   } catch (err) {
+    if (isUserAbortError(err, externalSignal)) {
+      throw createUserAbortError();
+    }
     if (err?.name === 'AbortError') {
       const timeoutErr = new Error(`Request timed out (${Math.round(timeoutMs / 1000)}s)`);
       timeoutErr.status = 408;
@@ -138,6 +163,9 @@ async function requestJson(url, options = {}, timeoutMs = 45000) {
     throw err;
   } finally {
     clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
   }
 }
 
@@ -201,6 +229,10 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
     : (options.timeoutMs || DEFAULT_TEXT_TIMEOUT_MS);
 
   const primaryUrl = options.chatUrlOverride || cfg.chatUrl(cleanKey, modelId);
+  const externalSignal = options.signal || null;
+  if (externalSignal?.aborted) {
+    throw createUserAbortError();
+  }
 
   if (cfg.chatType === 'gemini') {
     const body = buildGeminiBody(messages, task, maxTokens);
@@ -214,7 +246,8 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
         },
         body: JSON.stringify(body)
       },
-      timeoutMs
+      timeoutMs,
+      externalSignal
     );
     const content = extractChatContent('gemini', payload);
     if (!content) {
@@ -252,6 +285,7 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
 
   let lastError = null;
   for (const endpoint of endpoints) {
+    if (externalSignal?.aborted) throw createUserAbortError();
     try {
       const headers = {
         'Content-Type': 'application/json',
@@ -262,22 +296,26 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
         payload = await requestJson(
           endpoint,
           { method: 'POST', headers, body: buildPayloadBody() },
-          timeoutMs
+          timeoutMs,
+          externalSignal
         );
       } catch (firstErr) {
+        if (isUserAbortError(firstErr, externalSignal)) throw createUserAbortError();
         if (firstErr?.status === 400) {
           const msg = String(firstErr.message || '');
           if (/enable_thinking/i.test(msg)) {
             payload = await requestJson(
               endpoint,
               { method: 'POST', headers, body: buildPayloadBody({ disableThinking: true }) },
-              timeoutMs
+              timeoutMs,
+              externalSignal
             );
           } else if (/max_completion_tokens|unsupported.*max_tokens/i.test(msg)) {
             payload = await requestJson(
               endpoint,
               { method: 'POST', headers, body: buildPayloadBody({ useMaxCompletionTokens: true }) },
-              timeoutMs
+              timeoutMs,
+              externalSignal
             );
           } else {
             throw firstErr;
@@ -295,8 +333,8 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
       }
       return content;
     } catch (err) {
+      if (isUserAbortError(err, externalSignal)) throw createUserAbortError();
       lastError = err;
-      // Coba fallbackChatUrl untuk error billing/plan, 404 endpoint, atau 401 lintas region (mis. ModelScope .ai <-> .cn)
       const canTryNextEndpoint =
         endpoints.length > 1 &&
         (isBillingRestrictionError(err?.message, err?.status) ||
@@ -349,12 +387,15 @@ export function createVisionProvider(providerId) {
 
     const reqModel = String(requestedModelId || 'auto').trim();
     const isAuto = !reqModel || reqModel === 'auto' || reqModel === 'auto_round_robin';
+    const signal = options.signal || null;
+    if (signal?.aborted) throw createUserAbortError();
 
     let candidates;
     if (isAuto) {
       candidates = await resolveCandidateModels(providerId, cleanKey, {
         mode: reqModel || 'auto',
-        probe: true
+        probe: true,
+        signal
       });
     } else {
       const cached = await getCachedEntry(providerId, cleanKey);
@@ -369,6 +410,7 @@ export function createVisionProvider(providerId) {
 
     let lastError = null;
     for (const candidate of candidates) {
+      if (signal?.aborted) throw createUserAbortError();
       const started = Date.now();
       try {
         const content = await executeDirectModelRequest(
@@ -385,6 +427,7 @@ export function createVisionProvider(providerId) {
         await reportModelSuccess(providerId, cleanKey, candidate.id, Date.now() - started);
         return content;
       } catch (err) {
+        if (isUserAbortError(err, signal)) throw createUserAbortError();
         const kind = await reportModelFailure(providerId, cleanKey, candidate.id, err, err?.status);
         lastError = err;
         if (!isAuto || kind === 'auth') {
@@ -466,9 +509,9 @@ export function createVisionProvider(providerId) {
       return runTask('vision', apiKey, modelId, messages, options);
     },
 
-    async translate(text, targetLang, modelId, apiKey, sourceLang = 'auto') {
+    async translate(text, targetLang, modelId, apiKey, sourceLang = 'auto', options = {}) {
       const messages = buildTextTranslateMessages(text, targetLang, sourceLang);
-      return runTask('text', apiKey, modelId, messages);
+      return runTask('text', apiKey, modelId, messages, options);
     },
 
     async clearCache() {

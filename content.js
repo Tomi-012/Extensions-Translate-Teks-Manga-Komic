@@ -8,7 +8,7 @@
   const ICONS = {
     translate: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14h6"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>`,
     close: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
-    loading: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><path d="M4.93 19.07l2.83-2.83"/><path d="M16.24 7.76l2.83-2.83"/></svg>`
+    stop: `<span class="st-stop-wrap"><svg class="st-stop-ring" width="38" height="38" viewBox="0 0 38 38" fill="none"><circle cx="19" cy="19" r="16" stroke="rgba(255,255,255,0.28)" stroke-width="3"/><path d="M19 3 A16 16 0 0 1 35 19" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/></svg><svg class="st-stop-square" width="16" height="16" viewBox="0 0 24 24" fill="#ffffff"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg></span>`
   };
 
   let floatingBtn = null;
@@ -18,6 +18,9 @@
   let isOverlayVisible = false;
   let currentOverlays = [];
   let sharedMeasureProbe = null;
+  let activeRunSeq = 0;
+  let activeRequestId = null;
+  let abortActiveWait = null;
 
   const MIN_BOX_W = 24;
   const MIN_BOX_H = 18;
@@ -51,7 +54,12 @@
     floatingBtn.title = 'Click to Translate Manga/Comic';
 
     floatingBtn.addEventListener('click', () => {
-      if (!isDragging) startTranslation();
+      if (isDragging) return;
+      if (isProcessing) {
+        stopTranslation();
+        return;
+      }
+      startTranslation();
     });
 
     floatingBtn.addEventListener('mousedown', startDrag);
@@ -176,8 +184,49 @@
 
   // ==================== MAIN TRANSLATION FLOW ====================
 
+  function setFabLoadingState(loading) {
+    isProcessing = loading;
+    if (!floatingBtn) return;
+    if (loading) {
+      floatingBtn.innerHTML = ICONS.stop;
+      floatingBtn.classList.add('loading');
+      floatingBtn.title = 'Klik untuk menghentikan (Stop) proses translate';
+    } else {
+      floatingBtn.innerHTML = ICONS.translate;
+      floatingBtn.classList.remove('loading');
+      floatingBtn.title = 'Click to Translate Manga/Comic';
+    }
+  }
+
+  function stopTranslation() {
+    if (!isProcessing) return;
+    const reqIdToCancel = activeRequestId;
+    activeRunSeq++;
+    activeRequestId = null;
+
+    if (typeof abortActiveWait === 'function') {
+      const fn = abortActiveWait;
+      abortActiveWait = null;
+      fn();
+    }
+
+    setFabLoadingState(false);
+    try {
+      chrome.runtime.sendMessage({
+        action: 'cancelTranslation',
+        data: { requestId: reqIdToCancel }
+      }).catch(() => {});
+    } catch {
+      // ignore
+    }
+    showToast('Terjemahan dihentikan.', 'info');
+  }
+
   async function startTranslation() {
-    if (isProcessing) return;
+    if (isProcessing) {
+      stopTranslation();
+      return;
+    }
     if (isOverlayVisible) {
       clearOverlays();
       return;
@@ -188,12 +237,17 @@
       return;
     }
 
-    isProcessing = true;
-    floatingBtn.innerHTML = ICONS.loading;
-    floatingBtn.classList.add('loading');
+    const myRunSeq = ++activeRunSeq;
+    const myRequestId = `st_${Date.now()}_${myRunSeq}`;
+    activeRequestId = myRequestId;
+    setFabLoadingState(true);
+
+    const isCancelled = () => myRunSeq !== activeRunSeq;
 
     try {
       const settings = await getSettings();
+      if (isCancelled()) return;
+
       const targetLang = settings.targetLanguage || 'id';
       const provider = settings.provider || 'openrouter';
       const model = settings.providerModels?.[provider] || settings.model || 'auto';
@@ -202,46 +256,54 @@
       log(`Translation start: mode=${mode}, provider=${provider}, model=${model}, lang=${targetLang}`);
 
       if (mode === 'ocr') {
-        // Sembunyikan FAB & toast SEBELUM screenshot diambil agar screenshot 100% bersih!
         let screenshot;
         try {
           await setUiHiddenForCapture(true);
-          screenshot = await sendMessageWithTimeout({ action: 'captureScreen' });
+          if (isCancelled()) return;
+          screenshot = await sendMessageWithTimeout({ action: 'captureScreen' }, { runSeq: myRunSeq });
         } finally {
           await setUiHiddenForCapture(false);
         }
+        if (isCancelled()) return;
 
         if (!screenshot?.success) {
           throw new Error(screenshot?.error || 'Capture failed');
         }
 
-        showToast('🔎 Menerjemahkan & mempresisikan bubble...');
-        const ocrResult = await sendMessageWithTimeout({
-          action: 'translateScreen',
-          data: {
-            screenshot: screenshot.data,
-            targetLang,
-            provider,
-            model
-          }
-        });
+        showToast('Menerjemahkan... (klik tombol merah untuk Stop)');
+        const ocrResult = await sendMessageWithTimeout(
+          {
+            action: 'translateScreen',
+            data: {
+              requestId: myRequestId,
+              screenshot: screenshot.data,
+              targetLang,
+              provider,
+              model
+            }
+          },
+          { runSeq: myRunSeq }
+        );
+        if (isCancelled() || ocrResult?.aborted) return;
 
         const dataBlocks = ocrResult?.data?.textBlocks || ocrResult?.data;
         if (ocrResult?.success && Array.isArray(dataBlocks) && dataBlocks.length > 0) {
           const capturedViewport = ocrResult?.data?.viewport || screenshot.data?.viewport;
           showOverlays(dataBlocks, capturedViewport);
-          showToast(`✅ ${dataBlocks.length} bubble berhasil diterjemahkan`, 'success');
+          showToast(`${dataBlocks.length} bubble berhasil diterjemahkan`, 'success');
         } else if (ocrResult?.error) {
           showToast(`Error: ${ocrResult.error}`, 'error');
         } else {
           showToast('Tidak ada teks terdeteksi. Coba zoom in atau pastikan gambar jelas.', 'error');
         }
       } else {
-        showToast('Menerjemahkan teks halaman...');
-        await translatePageText(targetLang, provider, model);
+        showToast('Menerjemahkan teks... (klik tombol merah untuk Stop)');
+        await translatePageText(targetLang, provider, model, myRequestId, myRunSeq);
+        if (isCancelled()) return;
         showToast('Terjemahan selesai!', 'success');
       }
     } catch (err) {
+      if (isCancelled() || err?.isUserAbort) return;
       logError('Translation error:', err);
       if (err.message && err.message.includes('Extension context')) {
         showToast('Extension di-reload. Refresh halaman ini (F5).', 'error');
@@ -249,13 +311,15 @@
         showToast(err.message || 'Terjadi kesalahan', 'error');
       }
     } finally {
-      isProcessing = false;
-      floatingBtn.innerHTML = ICONS.translate;
-      floatingBtn.classList.remove('loading');
+      if (myRunSeq === activeRunSeq) {
+        activeRequestId = null;
+        abortActiveWait = null;
+        setFabLoadingState(false);
+      }
     }
   }
 
-  async function sendMessageWithTimeout(message, { timeoutMs = 150000 } = {}) {
+  async function sendMessageWithTimeout(message, { timeoutMs = 150000, runSeq = activeRunSeq } = {}) {
     const keepalive = setInterval(() => {
       try {
         chrome.runtime.sendMessage({ action: 'keepalive' }).catch(() => {});
@@ -264,21 +328,35 @@
       }
     }, 20000);
 
+    let timeoutId = null;
     try {
       return await Promise.race([
         chrome.runtime.sendMessage(message),
-        new Promise((_, reject) =>
-          setTimeout(() => reject(new Error('Permintaan memakan waktu terlalu lama. Coba lagi.')), timeoutMs)
-        )
+        new Promise((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error('Permintaan memakan waktu terlalu lama. Coba lagi.')),
+            timeoutMs
+          );
+          abortActiveWait = () => {
+            const abortErr = new Error('Terjemahan dihentikan.');
+            abortErr.isUserAbort = true;
+            reject(abortErr);
+          };
+          if (runSeq !== activeRunSeq) {
+            abortActiveWait();
+          }
+        })
       ]);
     } finally {
       clearInterval(keepalive);
+      if (timeoutId) clearTimeout(timeoutId);
+      if (runSeq === activeRunSeq) abortActiveWait = null;
     }
   }
 
   // ==================== PAGE TEXT TRANSLATION ====================
 
-  async function translatePageText(targetLang, provider, model) {
+  async function translatePageText(targetLang, provider, model, requestId, runSeq) {
     const textNodes = getTextNodes();
     if (textNodes.length === 0) return;
 
@@ -297,12 +375,14 @@
 
     await Promise.all(
       batches.map(async entries => {
+        if (runSeq !== activeRunSeq) return;
         const texts = entries.map(e => e.text);
         try {
           const resp = await chrome.runtime.sendMessage({
             action: 'translateBatch',
-            data: { texts, targetLang, provider, model }
+            data: { requestId, texts, targetLang, provider, model }
           });
+          if (runSeq !== activeRunSeq || resp?.aborted) return;
           if (resp?.success && Array.isArray(resp.data?.translations)) {
             entries.forEach((entry, idx) => {
               const translated = resp.data.translations[idx];

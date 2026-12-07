@@ -4,7 +4,8 @@ import {
   saveApiKey,
   getApiKeys,
   deleteApiKey,
-  sanitizeApiKey
+  sanitizeApiKey,
+  filterEnabledApiKeys
 } from './utils/storage.js';
 import { LANGUAGES, AUTO_ALL_PROVIDER_ID } from './utils/constants.js';
 import * as providerManager from './providers/provider-manager.js';
@@ -27,6 +28,12 @@ let saveButton;
 let getApiKeyLink;
 let toastMessage;
 let modelStatusDiv;
+let providerEnableRow;
+let providerEnableDesc;
+let providerEnabledToggle;
+let providerManagerDetails;
+let providerActiveBadge;
+let providerManagerList;
 
 let currentSettings = {};
 let apiKeys = {};
@@ -93,6 +100,12 @@ async function init() {
   saveButton = document.getElementById('save-button');
   toastMessage = document.getElementById('toast-message');
   modelStatusDiv = document.getElementById('model-status');
+  providerEnableRow = document.getElementById('provider-enable-row');
+  providerEnableDesc = document.getElementById('provider-enable-desc');
+  providerEnabledToggle = document.getElementById('provider-enabled-toggle');
+  providerManagerDetails = document.getElementById('provider-manager-details');
+  providerActiveBadge = document.getElementById('provider-active-badge');
+  providerManagerList = document.getElementById('provider-manager-list');
 
   try {
     currentSettings = await getSettings();
@@ -120,13 +133,105 @@ function populateLanguages() {
   });
 }
 
+function isProviderEnabled(providerId) {
+  const pid = String(providerId || '').toLowerCase();
+  if (!pid || pid === AUTO_ALL_PROVIDER_ID) return true;
+  const disabled = Array.isArray(currentSettings.disabledProviders) ? currentSettings.disabledProviders : [];
+  return !disabled.includes(pid);
+}
+
+function getEnabledApiKeysMap() {
+  return filterEnabledApiKeys(apiKeys, currentSettings.disabledProviders || []);
+}
+
+async function setProviderEnabled(providerId, enabled) {
+  const pid = String(providerId || '').toLowerCase();
+  if (!pid || pid === AUTO_ALL_PROVIDER_ID) return;
+  const set = new Set(Array.isArray(currentSettings.disabledProviders) ? currentSettings.disabledProviders : []);
+  if (enabled) {
+    set.delete(pid);
+  } else {
+    set.add(pid);
+  }
+  const nextSettings = {
+    ...currentSettings,
+    disabledProviders: Array.from(set)
+  };
+  await saveSettings(nextSettings);
+  currentSettings = nextSettings;
+  refreshProviderSelectLabels();
+  renderProviderManagerList();
+  if (providerManager.isAutoAll(providerSelect.value)) {
+    await renderAutoAllPanel();
+    await renderAutoAllStatus();
+  } else if (providerSelect.value === pid) {
+    updateSingleProviderToggleUi(pid);
+    await renderSingleProviderStatus(pid, getCurrentApiKey());
+  }
+  const label = providerManager.getProviderLabel(pid);
+  showToast(enabled ? `${label} diaktifkan.` : `${label} dimatikan (tidak akan dipanggil).`, enabled ? 'success' : 'info');
+}
+
+function updateSingleProviderToggleUi(providerId) {
+  if (!providerEnableRow || !providerEnabledToggle || !providerEnableDesc) return;
+  const isAutoAll = providerManager.isAutoAll(providerId);
+  providerEnableRow.style.display = isAutoAll ? 'none' : 'flex';
+  if (isAutoAll) return;
+  const enabled = isProviderEnabled(providerId);
+  providerEnabledToggle.checked = enabled;
+  providerEnableRow.classList.toggle('is-disabled', !enabled);
+  providerEnableDesc.textContent = enabled
+    ? 'Aktif • Provider & modelnya ikut dipanggil'
+    : 'Dimatikan • Provider & modelnya tidak akan dipanggil';
+}
+
+function renderProviderManagerList() {
+  if (!providerManagerList || !providerActiveBadge) return;
+  const allManual = Object.values(providerManager.getAllProviders()).filter(p => !p.isAutoAll);
+  const withKey = allManual.filter(p => Boolean(apiKeys[p.id]));
+  const enabledWithKey = withKey.filter(p => isProviderEnabled(p.id));
+  const totalEnabled = allManual.filter(p => isProviderEnabled(p.id)).length;
+
+  providerActiveBadge.textContent = withKey.length > 0
+    ? `${enabledWithKey.length}/${withKey.length} Key Aktif`
+    : `${totalEnabled}/${allManual.length} Aktif`;
+
+  providerManagerList.innerHTML = allManual
+    .map(p => {
+      const enabled = isProviderEnabled(p.id);
+      const hasKey = Boolean(apiKeys[p.id]);
+      const subText = !enabled
+        ? 'Nonaktif • Tidak akan dipanggil'
+        : hasKey
+          ? 'Aktif • API key tersimpan'
+          : 'Aktif • Belum ada API key';
+      return `
+        <div class="provider-mgr-row ${enabled ? '' : 'is-disabled'}">
+          <div class="provider-mgr-info">
+            <span class="provider-mgr-name">${escapeHtml(p.name)}</span>
+            <span class="provider-mgr-sub ${enabled ? '' : 'off'}">${escapeHtml(subText)}</span>
+          </div>
+          <label class="mini-toggle" title="${enabled ? 'Matikan' : 'Aktifkan'} ${escapeHtml(p.name)}">
+            <input type="checkbox" data-toggle-provider="${escapeHtml(p.id)}" ${enabled ? 'checked' : ''} />
+            <span class="mini-slider"></span>
+          </label>
+        </div>`;
+    })
+    .join('');
+}
+
 function populateProviders() {
   providerSelect.innerHTML = '';
   Object.values(providerManager.getAllProviders()).forEach(provider => {
     const option = document.createElement('option');
     option.value = provider.id;
+    const enabled = isProviderEnabled(provider.id);
     const hasKey = !provider.isAutoAll && Boolean(apiKeys[provider.id]);
-    option.textContent = hasKey ? `${provider.name} ✓` : provider.name;
+    if (!provider.isAutoAll && !enabled) {
+      option.textContent = `${provider.name} [Nonaktif]`;
+    } else {
+      option.textContent = hasKey ? `${provider.name} ✓` : provider.name;
+    }
     providerSelect.appendChild(option);
   });
 }
@@ -174,6 +279,11 @@ async function updateProviderUi(providerId) {
   if (autoAllPanel) {
     autoAllPanel.style.display = isAutoAll ? 'flex' : 'none';
   }
+  if (providerManagerDetails) {
+    providerManagerDetails.style.display = isAutoAll ? 'none' : 'block';
+  }
+  updateSingleProviderToggleUi(providerId);
+  renderProviderManagerList();
   if (detectModelsLabel) {
     detectModelsLabel.textContent = isAutoAll ? 'Deteksi Semua' : 'Deteksi Model';
   }
@@ -274,44 +384,55 @@ async function renderAutoAllPanel() {
     return;
   }
 
-  const verifiedCount = summaries.filter(s => s.hasCache && s.totalModels > 0).length;
-  const totalModels = summaries.reduce((sum, s) => sum + (s.totalModels || 0), 0);
+  const enabledSummaries = summaries.filter(s => isProviderEnabled(s.provider));
+  const verifiedCount = enabledSummaries.filter(s => s.hasCache && s.totalModels > 0).length;
+  const totalModels = enabledSummaries.reduce((sum, s) => sum + (s.totalModels || 0), 0);
 
   const rowsHtml = summaries
     .map(s => {
-      const ok = s.hasCache && s.totalModels > 0;
-      const metaText = ok
-        ? `${s.totalModels} Vision${s.fastestMs ? ` • ⚡ ${providerManager.formatLatencyDisplay(s.fastestMs)}` : ''}`
-        : 'Belum diverifikasi';
+      const enabled = isProviderEnabled(s.provider);
+      const ok = enabled && s.hasCache && s.totalModels > 0;
+      const metaText = !enabled
+        ? 'Nonaktif'
+        : ok
+          ? `${s.totalModels} Vision${s.fastestMs ? ` • ⚡ ${providerManager.formatLatencyDisplay(s.fastestMs)}` : ''}`
+          : 'Belum diverifikasi';
       return `
-        <div class="auto-all-row">
+        <div class="auto-all-row ${enabled ? '' : 'is-disabled'}">
           <div class="auto-all-row-left">
             <span class="auto-all-dot ${ok ? 'ok' : ''}"></span>
             <span class="auto-all-name">${escapeHtml(s.label)}</span>
           </div>
-          <span class="auto-all-meta">${escapeHtml(metaText)}</span>
+          <div class="auto-all-row-right">
+            <span class="auto-all-meta">${escapeHtml(metaText)}</span>
+            <label class="mini-toggle" title="${enabled ? 'Matikan' : 'Aktifkan'} ${escapeHtml(s.label)}">
+              <input type="checkbox" data-toggle-provider="${escapeHtml(s.provider)}" ${enabled ? 'checked' : ''} />
+              <span class="mini-slider"></span>
+            </label>
+          </div>
         </div>`;
     })
     .join('');
 
   autoAllPanel.innerHTML = `
     <div class="auto-all-head">
-      <span>Provider Aktif (${summaries.length})</span>
+      <span>Provider Aktif (${enabledSummaries.length}/${summaries.length})</span>
       <span class="auto-all-sub">${verifiedCount} siap • ${totalModels} model Vision</span>
     </div>
     ${rowsHtml}`;
 }
 
 async function renderAutoAllStatus() {
-  const summaries = await providerManager.getConnectedProviderSummaries(apiKeys);
+  const enabledKeys = getEnabledApiKeysMap();
+  const summaries = await providerManager.getConnectedProviderSummaries(enabledKeys);
   if (summaries.length === 0) {
-    setModelStatus('Isi minimal 1 API key provider terlebih dahulu untuk memakai mode Auto Semua Provider.', 'warning');
+    setModelStatus('Aktifkan minimal 1 provider yang memiliki API key untuk memakai mode Auto Semua Provider.', 'warning');
     return;
   }
 
   const active = summaries.filter(s => s.hasCache && s.totalModels > 0);
   if (active.length === 0) {
-    setModelStatus('Klik <strong>Deteksi Semua</strong> atau <strong>Save Settings</strong> untuk memverifikasi model Vision (<30d) di seluruh provider.', 'warning');
+    setModelStatus('Klik <strong>Deteksi Semua</strong> atau <strong>Save Settings</strong> untuk memverifikasi model Vision (<30d) di provider aktif.', 'warning');
     return;
   }
 
@@ -329,6 +450,10 @@ async function renderAutoAllStatus() {
 }
 
 async function renderSingleProviderStatus(providerId, apiKey) {
+  if (!isProviderEnabled(providerId)) {
+    setModelStatus('Provider ini sedang <strong>dimatikan</strong>. Aktifkan toggle di atas bila ingin memakainya.', 'warning');
+    return;
+  }
   if (!apiKey) {
     setModelStatus('Masukkan API key untuk mendeteksi otomatis model Vision (<30d) yang aktif.', 'warning');
     return;
@@ -361,11 +486,12 @@ async function triggerAutoDetectForCurrent({ force = false, silent = false } = {
   const mySeq = ++detectRunSeq;
 
   if (isAutoAll) {
-    const summaries = await providerManager.getConnectedProviderSummaries(apiKeys);
+    const enabledKeys = getEnabledApiKeysMap();
+    const summaries = await providerManager.getConnectedProviderSummaries(enabledKeys);
     if (summaries.length === 0) {
       await renderAutoAllPanel();
       await renderAutoAllStatus();
-      if (!silent) showToast('Isi minimal 1 API key provider terlebih dahulu.', 'error');
+      if (!silent) showToast('Aktifkan minimal 1 provider yang memiliki API key terlebih dahulu.', 'error');
       return null;
     }
 
@@ -376,10 +502,10 @@ async function triggerAutoDetectForCurrent({ force = false, silent = false } = {
     }
 
     setDetectingState(true, true);
-    setModelStatus('Memindai & menguji model Vision (<30d) di seluruh provider tersambung...', 'loading');
+    setModelStatus('Memindai & menguji model Vision (<30d) di provider yang diaktifkan...', 'loading');
 
     try {
-      const res = await providerManager.discoverAllProviders(apiKeys, {
+      const res = await providerManager.discoverAllProviders(enabledKeys, {
         force,
         probe: true,
         onProgress: msg => {
@@ -405,6 +531,11 @@ async function triggerAutoDetectForCurrent({ force = false, silent = false } = {
   }
 
   // Provider tunggal
+  if (!isProviderEnabled(providerId)) {
+    await renderSingleProviderStatus(providerId, getCurrentApiKey());
+    if (!silent) showToast(`${providerManager.getProviderLabel(providerId)} sedang dimatikan. Aktifkan toggle dulu.`, 'error');
+    return null;
+  }
   const apiKey = getCurrentApiKey();
   if (!apiKey) {
     updateApiKeyStatus('', '');
@@ -502,8 +633,23 @@ function setupEventListeners() {
 
   deleteApiKeyBtn?.addEventListener('click', handleDeleteApiKey);
 
+  providerEnabledToggle?.addEventListener('change', () => {
+    void setProviderEnabled(providerSelect.value, providerEnabledToggle.checked);
+  });
+
+  document.addEventListener('change', event => {
+    const target = event.target;
+    if (target instanceof HTMLInputElement && target.dataset.toggleProvider) {
+      void setProviderEnabled(target.dataset.toggleProvider, target.checked);
+    }
+  });
+
   detectModelsBtn?.addEventListener('click', () => {
     const providerId = providerSelect.value;
+    if (!providerManager.isAutoAll(providerId) && !isProviderEnabled(providerId)) {
+      showToast(`${providerManager.getProviderLabel(providerId)} sedang dimatikan. Aktifkan toggle terlebih dahulu.`, 'error');
+      return;
+    }
     if (!providerManager.isAutoAll(providerId) && !getCurrentApiKey()) {
       showToast('Masukkan API key terlebih dahulu.', 'error');
       apiKeyInput?.focus();
@@ -546,9 +692,9 @@ async function handleSaveSettings() {
     const mode = modeText?.checked ? 'text' : 'ocr';
 
     if (isAutoAll) {
-      const summaries = await providerManager.getConnectedProviderSummaries(apiKeys);
+      const summaries = await providerManager.getConnectedProviderSummaries(getEnabledApiKeysMap());
       if (summaries.length === 0) {
-        showToast('Belum ada provider yang memiliki API key. Simpan minimal 1 provider dulu.', 'error');
+        showToast('Aktifkan minimal 1 provider yang memiliki API key terlebih dahulu.', 'error');
         return;
       }
 
@@ -590,6 +736,7 @@ async function handleSaveSettings() {
       await saveApiKey(providerId, apiKey);
       apiKeys[providerId] = apiKey;
       refreshProviderSelectLabels();
+      renderProviderManagerList();
     }
 
     updateDeleteButtonState(Boolean(apiKeys[providerId]));
@@ -626,7 +773,9 @@ async function handleSaveSettings() {
     await saveSettings(newSettings);
     currentSettings = newSettings;
 
-    if (apiKey && detectRes && !detectRes.ok) {
+    if (!isProviderEnabled(providerId)) {
+      showToast('Settings tersimpan (provider ini sedang dimatikan).', 'info');
+    } else if (apiKey && detectRes && !detectRes.ok) {
       showToast(`Settings tersimpan, tapi deteksi gagal: ${detectRes.error}`, 'error');
     } else {
       showToast('Settings tersimpan. Model Vision tercepat siap dipakai!', 'success');
@@ -656,6 +805,7 @@ async function handleDeleteApiKey() {
     delete apiKeys[providerId];
     apiKeyInput.value = '';
     refreshProviderSelectLabels();
+    renderProviderManagerList();
     updateApiKeyStatus('API key dihapus.', 'warning');
     await renderModelDropdown(providerId, '', 'auto');
     await renderSingleProviderStatus(providerId, '');

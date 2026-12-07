@@ -1,9 +1,10 @@
 // Screen Translator Pro - Background Service Worker
 // Version 2.3: Zero-Hardcode Dynamic Vision Auto-Discovery (<30s) + Multi-Provider Auto + Pixel-Precise Manga Bubble Refinement
 
-import { getSettings, getApiKey, getApiKeys } from './utils/storage.js';
+import { getSettings, getApiKey, getApiKeys, filterEnabledApiKeys } from './utils/storage.js';
 import { LANGUAGES, AUTO_ALL_PROVIDER_ID } from './utils/constants.js';
 import * as providerManager from './providers/provider-manager.js';
+import { createUserAbortError, isUserAbortError } from './providers/common.js';
 import {
   generateMangaPrompt,
   generateRecoveryMangaPrompt,
@@ -25,6 +26,45 @@ const OCR_JPEG_QUALITY = 0.95;
 const OCR_RESULT_CACHE = new Map();
 const OCR_RESULT_CACHE_MAX = 12;
 
+// Track active AbortControllers per requestId/tabId so pressing Stop aborts live AI fetch() immediately
+const ACTIVE_CONTROLLERS = new Map(); // key: requestId -> { controller, tabId }
+
+function registerRequestController(requestId, tabId) {
+  const key = requestId || `tab_${tabId ?? 'global'}_${Date.now()}`;
+  const controller = new AbortController();
+  ACTIVE_CONTROLLERS.set(key, { controller, tabId: tabId ?? null });
+  return { key, controller };
+}
+
+function releaseRequestController(key) {
+  if (key) ACTIVE_CONTROLLERS.delete(key);
+}
+
+function abortRequests({ requestId = null, tabId = null } = {}) {
+  let abortedCount = 0;
+  for (const [key, entry] of ACTIVE_CONTROLLERS.entries()) {
+    const matchesReq = requestId && key === requestId;
+    const matchesTab = tabId !== null && tabId !== undefined && entry.tabId === tabId;
+    if (matchesReq || (!requestId && matchesTab)) {
+      try {
+        entry.controller.abort();
+      } catch {
+        // ignore
+      }
+      ACTIVE_CONTROLLERS.delete(key);
+      abortedCount++;
+    }
+  }
+  if (abortedCount > 0) {
+    log(`Aborted ${abortedCount} active AI request(s) (requestId=${requestId || '-'}, tabId=${tabId ?? '-'})`);
+  }
+  return abortedCount;
+}
+
+chrome.tabs?.onRemoved?.addListener(tabId => {
+  abortRequests({ tabId });
+});
+
 log('Background service worker active (Dynamic Vision Auto-Discovery + Bubble Refinement Mode)');
 
 function respondWith(sendResponse, work) {
@@ -32,6 +72,10 @@ function respondWith(sendResponse, work) {
     .then(work)
     .then(result => sendResponse({ success: true, data: result }))
     .catch(error => {
+      if (isUserAbortError(error)) {
+        sendResponse({ success: false, aborted: true, error: 'Terjemahan dihentikan oleh pengguna.' });
+        return;
+      }
       logError('Message handling error:', error);
       sendResponse({ success: false, error: error.message || 'Unknown background error' });
     });
@@ -40,14 +84,31 @@ function respondWith(sendResponse, work) {
 // --- Main Message Listener ---
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   const { action, data } = request;
+  const senderTabId = sender?.tab?.id ?? null;
 
   if (action === 'captureScreen') {
     respondWith(sendResponse, () => captureScreen());
     return true;
   }
 
+  if (action === 'cancelTranslation') {
+    const abortedCount = abortRequests({
+      requestId: data?.requestId || null,
+      tabId: senderTabId
+    });
+    sendResponse({ success: true, data: { abortedCount } });
+    return false;
+  }
+
   if (action === 'translateScreen') {
-    respondWith(sendResponse, () => processTranslation(data));
+    const { key, controller } = registerRequestController(data?.requestId, senderTabId);
+    respondWith(sendResponse, async () => {
+      try {
+        return await processTranslation(data, controller.signal);
+      } finally {
+        releaseRequestController(key);
+      }
+    });
     return true;
   }
 
@@ -62,7 +123,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (action === 'translateBatch') {
-    respondWith(sendResponse, () => handleTranslateBatch(data));
+    const { key, controller } = registerRequestController(data?.requestId, senderTabId);
+    respondWith(sendResponse, async () => {
+      try {
+        return await handleTranslateBatch(data, controller.signal);
+      } finally {
+        releaseRequestController(key);
+      }
+    });
     return true;
   }
 
@@ -207,11 +275,21 @@ function hasUsableGeometry(blocks) {
 
 // --- Core Manga Vision Translation Pipeline ---
 
-async function processTranslation(data) {
+async function processTranslation(data, signal = null) {
+  if (signal?.aborted) throw createUserAbortError();
   const { screenshot, targetLang, provider: requestedProvider, model: requestedModel } = data;
   if (!screenshot || !screenshot.image) throw new Error('No screenshot');
 
-  const cached = getCachedOcrResult(screenshot.image, targetLang);
+  const settings = await getSettings();
+  const disabledProviders = Array.isArray(settings.disabledProviders) ? settings.disabledProviders : [];
+  const disabledSet = new Set(disabledProviders.map(p => String(p).toLowerCase()));
+  const provider = requestedProvider || settings.provider || 'openrouter';
+  const modelId = requestedModel || settings.providerModels?.[provider] || settings.model || 'auto';
+  const allApiKeys = await getApiKeys();
+  const enabledApiKeys = filterEnabledApiKeys(allApiKeys, disabledProviders);
+
+  const cacheScope = `${targetLang}:${provider}:${[...disabledSet].sort().join(',')}`;
+  const cached = getCachedOcrResult(screenshot.image, cacheScope);
   if (cached) {
     log('OCR cache hit — returning cached translation (with fresh capture viewport)');
     return {
@@ -219,11 +297,6 @@ async function processTranslation(data) {
       viewport: screenshot.viewport
     };
   }
-
-  const settings = await getSettings();
-  const provider = requestedProvider || settings.provider || 'openrouter';
-  const modelId = requestedModel || settings.providerModels?.[provider] || settings.model || 'auto';
-  const allApiKeys = await getApiKeys();
 
   const langObj = LANGUAGES.find(l => l.code === targetLang);
   const langName = langObj ? langObj.name : 'Indonesian';
@@ -235,18 +308,24 @@ async function processTranslation(data) {
 
   // ===== MODE 1: AUTO (SEMUA PROVIDER AKTIF) =====
   if (providerManager.isAutoAll(provider)) {
-    log(`Translating to ${langName} using Auto (All Active Providers), mode=${modelId}...`);
+    if (Object.keys(enabledApiKeys).length === 0) {
+      throw new Error('Semua provider AI sedang dimatikan atau belum memiliki API key. Aktifkan minimal 1 provider di Pengaturan.');
+    }
+    log(`Translating to ${langName} using Auto (All Enabled Providers: ${Object.keys(enabledApiKeys).join(', ')}), mode=${modelId}...`);
     let bestPartial = null;
     let lastError = null;
 
     for (let index = 0; index < promptAttempts.length; index++) {
+      if (signal?.aborted) throw createUserAbortError();
       try {
         const res = await providerManager.visionAutoAll(
           screenshot.image,
           promptAttempts[index],
-          allApiKeys,
-          modelId
+          enabledApiKeys,
+          modelId,
+          { signal }
         );
+        if (signal?.aborted) throw createUserAbortError();
         const parseMeta = parseMangaOutput(res.content, { coordOrder: res.coordOrder || 'yx' });
         const blocks = parseMeta.blocks || [];
 
@@ -266,6 +345,7 @@ async function processTranslation(data) {
 
         if (blocks.length > 0 && !parseMeta.wasTruncated && hasUsableGeometry(blocks)) {
           const refinedOnCrop = await refineBlocksFromDataUrl(blocks, screenshot.image);
+          if (signal?.aborted) throw createUserAbortError();
           const refinedBlocks = remapBlocksFromCrop(refinedOnCrop, screenshot.cropNorm);
           const result = {
             textBlocks: refinedBlocks,
@@ -274,17 +354,19 @@ async function processTranslation(data) {
             usedProvider: res.provider,
             usedModel: res.model
           };
-          setCachedOcrResult(screenshot.image, targetLang, result);
+          setCachedOcrResult(screenshot.image, cacheScope, result);
           log(`Auto-All OCR success via ${res.provider}/${res.model}: ${refinedBlocks.length} refined blocks`);
           return result;
         }
       } catch (e) {
+        if (isUserAbortError(e, signal)) throw createUserAbortError();
         if (e.message && e.message.includes('tidak menemukan teks')) throw e;
         lastError = e;
         logError(`Auto-All attempt ${index + 1} failed:`, e.message);
       }
     }
 
+    if (signal?.aborted) throw createUserAbortError();
     if (bestPartial && bestPartial.textBlocks.length > 0) {
       const refinedOnCrop = await refineBlocksFromDataUrl(bestPartial.textBlocks, screenshot.image);
       bestPartial.textBlocks = remapBlocksFromCrop(refinedOnCrop, screenshot.cropNorm);
@@ -295,21 +377,26 @@ async function processTranslation(data) {
   }
 
   // ===== MODE 2: PROVIDER TUNGGAL + DYNAMIC SPEED-ORDERED FALLBACK =====
-  const apiKey = allApiKeys[provider] || (await getApiKey(provider));
+  if (disabledSet.has(String(provider).toLowerCase())) {
+    throw new Error(`${providerManager.getProviderLabel(provider)} sedang dimatikan di Pengaturan AI. Aktifkan terlebih dahulu atau pilih provider lain.`);
+  }
+
+  const apiKey = enabledApiKeys[provider] || (await getApiKey(provider));
   if (!apiKey) {
     throw new Error(`API Key untuk ${providerManager.getProviderLabel(provider)} kosong. Cek pengaturan.`);
   }
 
   log(`Translating to ${langName} using ${provider} (model=${modelId})...`);
 
-  const dynamicOthers = await providerManager.getDynamicFallbackProviders(provider, allApiKeys);
-  const fallbackProviders = [provider, ...dynamicOthers];
+  const dynamicOthers = await providerManager.getDynamicFallbackProviders(provider, enabledApiKeys);
+  const fallbackProviders = [provider, ...dynamicOthers].filter(pid => !disabledSet.has(String(pid).toLowerCase()));
 
   const providerErrors = [];
   let bestPartial = null;
 
   for (const currentProvider of fallbackProviders) {
-    const currentKey = currentProvider === provider ? apiKey : allApiKeys[currentProvider];
+    if (signal?.aborted) throw createUserAbortError();
+    const currentKey = currentProvider === provider ? apiKey : enabledApiKeys[currentProvider];
     if (!currentKey) continue;
 
     const currentModel = currentProvider === provider
@@ -317,18 +404,21 @@ async function processTranslation(data) {
       : (settings.providerModels?.[currentProvider] || 'auto');
 
     if (currentProvider !== provider) {
-      log(`Falling back to fastest alternate provider: ${currentProvider}`);
+      log(`Falling back to fastest alternate enabled provider: ${currentProvider}`);
     }
 
     try {
       for (let index = 0; index < promptAttempts.length; index++) {
+        if (signal?.aborted) throw createUserAbortError();
         const rawContent = await providerManager.vision(
           currentProvider,
           screenshot.image,
           promptAttempts[index],
           currentKey,
-          currentModel
+          currentModel,
+          { signal }
         );
+        if (signal?.aborted) throw createUserAbortError();
 
         const cachedEntry = await providerManager.getCachedProviderEntry(currentProvider, currentKey).catch(() => null);
         const matchedModel = cachedEntry?.models?.find(m => m.id === currentModel) || cachedEntry?.models?.[0];
@@ -348,9 +438,9 @@ async function processTranslation(data) {
           };
         }
 
-        // Terima langsung jika ada >= 1 block valid & tidak terpotong (memperbaiki bug panel 1-2 bubble!)
         if (blocks.length > 0 && !parseMeta.wasTruncated && hasUsableGeometry(blocks)) {
           const refinedOnCrop = await refineBlocksFromDataUrl(blocks, screenshot.image);
+          if (signal?.aborted) throw createUserAbortError();
           const refinedBlocks = remapBlocksFromCrop(refinedOnCrop, screenshot.cropNorm);
           const result = {
             textBlocks: refinedBlocks,
@@ -358,7 +448,7 @@ async function processTranslation(data) {
             wasTruncated: false,
             usedProvider: currentProvider
           };
-          setCachedOcrResult(screenshot.image, targetLang, result);
+          setCachedOcrResult(screenshot.image, cacheScope, result);
           log(`OCR accepted via ${currentProvider}: ${refinedBlocks.length} refined blocks`);
           return result;
         }
@@ -368,6 +458,7 @@ async function processTranslation(data) {
         );
       }
     } catch (e) {
+      if (isUserAbortError(e, signal)) throw createUserAbortError();
       if (e.message && e.message.includes('tidak menemukan teks')) throw e;
       if ((e.kind === 'auth' || e.kind === 'billing') && currentProvider === provider && fallbackProviders.length === 1) {
         throw e;
@@ -377,6 +468,7 @@ async function processTranslation(data) {
     }
   }
 
+  if (signal?.aborted) throw createUserAbortError();
   if (bestPartial && bestPartial.textBlocks.length > 0) {
     const refinedOnCrop = await refineBlocksFromDataUrl(bestPartial.textBlocks, screenshot.image);
     bestPartial.textBlocks = remapBlocksFromCrop(refinedOnCrop, screenshot.cropNorm);
@@ -508,38 +600,52 @@ async function blobToDataUrl(blob) {
 
 // --- Batch Text Translation (supports Auto-All & Single Provider) ---
 
-async function handleTranslateBatch(data) {
+async function handleTranslateBatch(data, signal = null) {
+  if (signal?.aborted) throw createUserAbortError();
   const { texts, targetLang, provider: requestedProvider, model: requestedModel } = data;
   if (!texts?.length) return { translations: [] };
 
   const settings = await getSettings();
+  const disabledProviders = Array.isArray(settings.disabledProviders) ? settings.disabledProviders : [];
+  const disabledSet = new Set(disabledProviders.map(p => String(p).toLowerCase()));
   const provider = requestedProvider || settings.provider || 'openrouter';
   const modelId = requestedModel || settings.providerModels?.[provider] || settings.model || 'auto';
   const allApiKeys = await getApiKeys();
+  const enabledApiKeys = filterEnabledApiKeys(allApiKeys, disabledProviders);
 
   const langObj = LANGUAGES.find(l => l.code === targetLang);
   const langName = langObj ? langObj.name : 'Indonesian';
   const prompt = buildBatchTranslationPrompt(texts, langName);
 
   if (providerManager.isAutoAll(provider)) {
+    if (Object.keys(enabledApiKeys).length === 0) {
+      throw new Error('Semua provider AI sedang dimatikan atau belum memiliki API key.');
+    }
     try {
-      const raw = await providerManager.translateAutoAll(prompt, targetLang, allApiKeys, modelId);
+      const raw = await providerManager.translateAutoAll(prompt, targetLang, enabledApiKeys, modelId, 'auto', { signal });
+      if (signal?.aborted) throw createUserAbortError();
       const translations = parseBatchTranslationOutput(raw, texts.length);
       if (translations && translations.length === texts.length) {
         return { translations };
       }
     } catch (e) {
+      if (isUserAbortError(e, signal)) throw createUserAbortError();
       logError('Auto-All batch translation failed:', e.message);
     }
     return { translations: texts };
   }
 
-  const dynamicOthers = await providerManager.getDynamicFallbackProviders(provider, allApiKeys);
-  const fallbackProviders = [provider, ...dynamicOthers];
+  if (disabledSet.has(String(provider).toLowerCase())) {
+    throw new Error(`${providerManager.getProviderLabel(provider)} sedang dimatikan di Pengaturan AI.`);
+  }
+
+  const dynamicOthers = await providerManager.getDynamicFallbackProviders(provider, enabledApiKeys);
+  const fallbackProviders = [provider, ...dynamicOthers].filter(pid => !disabledSet.has(String(pid).toLowerCase()));
   let lastError = null;
 
   for (const currentProvider of fallbackProviders) {
-    const currentKey = allApiKeys[currentProvider];
+    if (signal?.aborted) throw createUserAbortError();
+    const currentKey = enabledApiKeys[currentProvider];
     if (!currentKey) continue;
     const currentModel = currentProvider === provider
       ? modelId
@@ -551,14 +657,18 @@ async function handleTranslateBatch(data) {
         prompt,
         targetLang,
         currentModel,
-        currentKey
+        currentKey,
+        'auto',
+        { signal }
       );
+      if (signal?.aborted) throw createUserAbortError();
       const translations = parseBatchTranslationOutput(raw, texts.length);
       if (translations && translations.length === texts.length) {
         return { translations };
       }
       lastError = new Error(`Batch parse mismatch (${translations?.length || 0}/${texts.length})`);
     } catch (e) {
+      if (isUserAbortError(e, signal)) throw createUserAbortError();
       lastError = e;
       if ((e.kind === 'auth' || e.kind === 'billing') && currentProvider === provider && fallbackProviders.length === 1) {
         break;
