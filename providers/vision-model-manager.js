@@ -12,7 +12,7 @@ export const PROBE_FAST_MS = 6000;          // <= 6d: sangat cepat (⚡)
 export const PROBE_TARGET_MAX_MS = 12000;   // 6-12d: standar bagus (✓)
 export const PROBE_SINGLE_TIMEOUT_MS = 14000; // Batas keras probe 2-bubble: tolak model >14d saat kalibrasi
 export const PROBE_HARD_MAX_MS = 25000;     // Batas keras respon penuh: wajib < 25 detik
-const CALIBRATION_VERSION = 9;
+const CALIBRATION_VERSION = 10;
 
 export function resolveNoThinkStyle(providerId, modelId) {
   const pid = String(providerId || '').toLowerCase();
@@ -170,10 +170,12 @@ export const PROVIDER_CONFIGS = {
     multiUpstream: true,
     prefixCircuitBreaker: true,
     targetVerified: 6,
-    waveSize: 5,
+    fullTargetVerified: 20,
+    waveSize: 6,
     maxProbeTotal: 20,
-    probeConcurrency: 5,
-    maxModels: 24
+    fullMaxProbeTotal: 40,
+    probeConcurrency: 6,
+    maxModels: 30
   },
   modelscope: {
     id: 'modelscope',
@@ -350,10 +352,12 @@ export const PROVIDER_CONFIGS = {
     chatUrl: () => 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions',
     preAuthOnList: true,
     targetVerified: 5,
-    waveSize: 4,
+    fullTargetVerified: 16,
+    waveSize: 5,
     maxProbeTotal: 12,
-    probeConcurrency: 4,
-    maxModels: 20
+    fullMaxProbeTotal: 28,
+    probeConcurrency: 5,
+    maxModels: 24
   },
   nvidia: {
     id: 'nvidia',
@@ -368,10 +372,12 @@ export const PROVIDER_CONFIGS = {
     preAuthOnList: false,
     allowUnmarkedGenerationalVision: true,
     targetVerified: 6,
+    fullTargetVerified: 14,
     waveSize: 5,
     maxProbeTotal: 14,
+    fullMaxProbeTotal: 22,
     probeConcurrency: 5,
-    maxModels: 20
+    maxModels: 24
   },
   sambanova: {
     id: 'sambanova',
@@ -403,10 +409,12 @@ export const PROVIDER_CONFIGS = {
     preAuthOnList: false,
     multiUpstream: true,
     targetVerified: 5,
-    waveSize: 4,
+    fullTargetVerified: 16,
+    waveSize: 5,
     maxProbeTotal: 12,
-    probeConcurrency: 4,
-    maxModels: 20
+    fullMaxProbeTotal: 28,
+    probeConcurrency: 5,
+    maxModels: 24
   }
 };
 
@@ -619,13 +627,13 @@ export function classifyVisionSupport(providerId, modelId, rawEntry = null, cfg 
     return 'no';
   }
   if (providerId === 'alibaba') {
-    if (/(?:^|[-_/.])(vl|omni|vision|qvq)(?:[-_/.:]|$)/.test(id) || /qwen(?:3\.[5-9]|[4-9])/.test(id)) {
+    if (/(?:^|[-_/.])(vl|omni|vision|qvq|ocr)(?:[-_/.:]|$)/.test(id) || /qwen(?:3\.[5-9]|[4-9])/.test(id)) {
       return 'name_yes';
     }
     return 'no';
   }
   if (providerId === 'modelscope') {
-    if (/qwen(?:3\.[5-9]|[4-9])/.test(id)) {
+    if (/qwen(?:3\.[5-9]|[4-9])|minicpm-[vo]|minimax-[mh][3-9]/.test(id)) {
       return 'name_yes';
     }
   }
@@ -634,27 +642,32 @@ export function classifyVisionSupport(providerId, modelId, rawEntry = null, cfg 
     return 'no';
   }
   if (providerId === 'sambanova') {
-    if (/llama-4|llama-3\.2-\d+b-vision|vision|vl\b|qwen.*vl|qwen(?:3\.[5-9]|[4-9])|gemma-[3-9]|kimi-k(?:2\.5|[3-9])|nemotron.*vl|multimodal/.test(id)) return 'name_yes';
+    if (/llama-4|llama-3\.2-\d+b-vision|vision|vl\b|qwen.*vl|qwen(?:3\.[5-9]|[4-9])|gemma-[3-9]|minimax-[mh][3-9]|kimi-k(?:2\.5|[3-9])|nemotron.*vl|multimodal/.test(id)) return 'name_yes';
     return 'no';
   }
 
-  // Pola universal VLM / Native Multimodal modern (termasuk model tanpa label "vision"/"vl" seperti Qwen3.5+/4, Nemotron Bolt/Omni, MiniMax M3+, GLM 5.3-Flash/5.4, Gemma 3/4, Claude, GPT-4o/5, Gemini)
+  // Pola universal VLM / Native Multimodal resmi (termasuk model tanpa label "vision"/"vl")
   if (
-    /(?:^|[-_/.])(vision|vl\d*|vlm|internvl[\w.]*|omni|multimodal|pixtral|llava|aya-vision|smolvlm|molmo|kosmos|neva|vila|phi-\d+-multimodal|gpt-4o|gpt-4\.1|gpt-[5-9]|claude|gemini|gemma-[3-9]|glm-\d+(?:\.\d+)?v|glm-5\.[3-9]-flash|glm-5\.[4-9]|glm-[6-9]|llama-4|llama-3\.2-(?:11b|90b)-vision|qwen(?:2(?:\.5)?|3)?-?vl|qwen(?:3\.[5-9]|[4-9])|qvq|nemotron-3(?:\.\d+)?-(?:bolt|super|nano-omni)|minimax-m[3-9]|mimo-v\d+-omni|ernie-[\d.]+-vl|mistral-(?:small|medium|large)-[3-9]|minicpm-v|deepseek-vl|deepseek-v4\.[1-9]|deepseek-v[5-9])(?:[-_/.:]|$)/i.test(
+    /(?:^|[-_/.])(vision|vl\d*|vlm|ocr|internvl[\w.]*|omni|multimodal|pixtral|llava|aya-vision|smolvlm|molmo|kosmos|neva|vila|phi-\d+-multimodal|gpt-4o|gpt-4\.1|gpt-[5-9]|claude|gemini|gemma-[3-9]|glm-\d+(?:\.\d+)?v|glm-5\.[3-9]-flashx?|glm-5\.[4-9]|glm-[6-9]|llama-4|llama-3\.2-(?:11b|90b)-vision|qwen(?:2(?:\.5)?|3)?-?vl|qwen(?:3\.[5-9]|[4-9])|qvq|nemotron-3(?:\.\d+)?-(?:bolt|super|nano-omni)|nemotron-parse|minimax-[mh][3-9]|mimo-v\d+|ernie-[\d.]+-vl|mistral-(?:small|medium|large)-[3-9]|minicpm-[vo]|deepseek-vl|deepseek-v4\.[1-9]|deepseek-v[5-9]|grok-[2-9]|particle-\d+)(?:[-_/.:]|$)/i.test(
       id
     )
   ) {
     return 'name_yes';
   }
 
-  // Model generasi baru yang sering native multimodal tanpa suffix -VL (mis. Qwen3.5+, Qwen4, Intern-S1/S2, Step-3.5+, Kimi-K2.5+/K3)
+  // Model generasi baru / tanpa metadata modality yang mungkin native multimodal (uji hanya di urutan akhir)
   if (
     cfg?.allowUnmarkedGenerationalVision &&
-    /(?:qwen(?:3\.[5-9]|[4-9])|intern-s[1-9]|step-[3-9]|kimi-k(?:2\.5|[3-9])|minimax-m[3-9]|nex-n[2-9])/i.test(
+    /(?:qwen(?:3\.[5-9]|[4-9])|intern-s[1-9]|step-[3-9]|kimi-k(?:2\.5|[3-9])|minimax-[mh][3-9]|nex-n[2-9])/i.test(
       id
     )
   ) {
     return 'generational';
+  }
+
+  // Untuk provider tanpa metadata modality (mis. 9router prefix baru atau NVIDIA), izinkan kandidat chat tak dikenal diuji belakangan saat full scan
+  if (providerId === 'nvidia' || providerId === '9router') {
+    return 'unknown_chat';
   }
 
   return 'no';
@@ -817,10 +830,11 @@ function computeProbePriorityScore(providerId, entry, rawEntry = null) {
   const id = entry.id.toLowerCase();
   let score = 50;
 
-  // Prioritaskan kandidat yang 100% eksplisit Vision dibanding kandidat ambigu generasi baru
+  // Prioritaskan kandidat yang 100% eksplisit Vision dibanding kandidat ambigu generasi baru / unknown_chat
   if (entry.visionSignal === 'explicit_yes') score += 28;
   else if (entry.visionSignal === 'name_yes') score += 22;
   else if (entry.visionSignal === 'generational') score += 6;
+  else if (entry.visionSignal === 'unknown_chat') score -= 18;
 
   // Keluarga VLM kuat untuk OCR Manga/Komik (multilingual CJK + English + localization)
   if (/gemini-[3-9]/.test(id)) score += 30;
@@ -1689,7 +1703,15 @@ function buildWaveQueue(candidates, providerId = '') {
     const directPrefixes = prefixOrder.filter(p => p !== '_combo');
     const orderedPrefixes = byPrefix.has('_combo') ? [...directPrefixes, '_combo'] : directPrefixes;
     for (const prefix of directPrefixes) {
-      byPrefix.set(prefix, interleaveByDiversityBucket(byPrefix.get(prefix)));
+      const list = byPrefix.get(prefix);
+      const pStrong = list.filter(c => c.visionSignal === 'explicit_yes' || c.visionSignal === 'name_yes');
+      const pGen = list.filter(c => c.visionSignal === 'generational');
+      const pUnk = list.filter(c => c.visionSignal === 'unknown_chat');
+      byPrefix.set(prefix, [
+        ...interleaveByDiversityBucket(pStrong),
+        ...interleaveByDiversityBucket(pGen),
+        ...pUnk
+      ]);
     }
     const queue = [];
     let added = true;
@@ -1715,10 +1737,11 @@ function buildWaveQueue(candidates, providerId = '') {
     return [...qwenOfficial, ...interleaveByDiversityBucket(otherStrong), ...interleaveByDiversityBucket(otherGen)];
   }
 
-  // Untuk provider lain dengan sinyal campuran: uji dulu yang explicit/name_yes, baru generational
-  const strong = candidates.filter(c => c.visionSignal !== 'generational');
+  // Untuk provider lain dengan sinyal campuran: uji dulu yang explicit/name_yes, baru generational, lalu unknown_chat
+  const strong = candidates.filter(c => c.visionSignal === 'explicit_yes' || c.visionSignal === 'name_yes');
   const gen = candidates.filter(c => c.visionSignal === 'generational');
-  return [...interleaveByDiversityBucket(strong), ...interleaveByDiversityBucket(gen)];
+  const unk = candidates.filter(c => c.visionSignal === 'unknown_chat');
+  return [...interleaveByDiversityBucket(strong), ...interleaveByDiversityBucket(gen), ...interleaveByDiversityBucket(unk)];
 }
 
 // ==================== HEALTH STORE & LATENCY SORTING ====================
@@ -2185,10 +2208,22 @@ export async function discoverModels(providerId, apiKey, options = {}) {
         let regionAuthRejected = false;
 
         if (shouldProbe) {
-          const queue = buildWaveQueue(parsed.candidates, pid);
-          const targetVerified = Math.min(options.targetVerified || effectiveCfg.targetVerified || 10, queue.length);
+          // Saat user klik "Deteksi Model" (force=true), lakukan scan lebih lengkap agar SELURUH model pembaca gambar
+          // (termasuk native multimodal tanpa label vision) ditemukan & disimpan, kecuali ModelScope tetap hemat Magicubes.
+          const isManualFullScan = force && pid !== 'modelscope';
+          const filteredForMode = isManualFullScan
+            ? parsed.candidates
+            : parsed.candidates.filter(c => c.visionSignal !== 'unknown_chat');
+          const queue = buildWaveQueue(filteredForMode.length > 0 ? filteredForMode : parsed.candidates, pid);
+          const defaultTarget = isManualFullScan
+            ? (effectiveCfg.fullTargetVerified || Math.max(12, effectiveCfg.targetVerified || 10))
+            : (effectiveCfg.targetVerified || 6);
+          const defaultMaxProbe = isManualFullScan
+            ? (effectiveCfg.fullMaxProbeTotal || Math.max(18, effectiveCfg.maxProbeTotal || 14))
+            : (effectiveCfg.maxProbeTotal || 14);
+          const targetVerified = Math.min(options.targetVerified || defaultTarget, queue.length);
           const waveSize = Math.max(2, options.waveSize || effectiveCfg.waveSize || 4);
-          const maxProbeTotal = Math.min(options.maxProbeTotal || effectiveCfg.maxProbeTotal || 24, queue.length);
+          const maxProbeTotal = Math.min(options.maxProbeTotal || defaultMaxProbe, queue.length);
 
           const usePrefixBreaker = Boolean(effectiveCfg.prefixCircuitBreaker);
           const prefixStats = new Map();
@@ -2197,7 +2232,12 @@ export async function discoverModels(providerId, apiKey, options = {}) {
             const st = prefixStats.get(prefix);
             if (!st) return false;
             if (prefix === '_combo') return st.ok === 0 && st.fail >= 3;
-            return (st.ok === 0 && st.fail >= 3) || (st.ok > 0 && st.fail >= 6 && st.fail >= st.ok * 4);
+            // Prefix yang semua request-nya kena auth/billing/rate-limit (mis. glm/) langsung dihentikan cepat
+            if (st.ok === 0 && st.hardFail >= 3) return true;
+            // Untuk gagal per-model biasa (404/bad_output), beri ruang lebih lebar saat manual full-scan
+            // agar prefix seperti gemini/ (3 model beta mati + 2 model aktif) tidak putus terlalu dini
+            const softLimit = isManualFullScan ? 6 : 3;
+            return (st.ok === 0 && st.fail >= softLimit) || (st.ok > 0 && st.hardFail >= 6 && st.hardFail >= st.ok * 4);
           };
 
           const verifiedList = [];
@@ -2210,9 +2250,11 @@ export async function discoverModels(providerId, apiKey, options = {}) {
             cursor < queue.length &&
             totalProbed < maxProbeTotal
           ) {
-            // Early-stop cepat: ModelScope berhenti di >=1 model cepat (hemat Magicubes), provider lain berhenti di >=4 model cepat agar pilihan dropdown lengkap namun tetap cepat!
+            // Early-stop cepat hanya saat prewarm otomatis (force=false) atau ModelScope (hemat Magicubes).
+            // Saat user klik manual "Deteksi Model" (force=true), pindai sampai seluruh model aktif di antrean terdeteksi!
             const fastCount = verifiedList.filter(m => m.latencyMs <= PROBE_FAST_MS).length;
-            if (fastCount >= 4 || (pid === 'modelscope' && fastCount >= 1)) break;
+            if (pid === 'modelscope' && fastCount >= 1) break;
+            if (!isManualFullScan && fastCount >= 3) break;
             const remainingBudget = maxProbeTotal - totalProbed;
             const targetBatch = Math.min(waveSize, remainingBudget);
             const waveBatch = [];
@@ -2243,9 +2285,16 @@ export async function discoverModels(providerId, apiKey, options = {}) {
                 }
                 const res = await probeSingleVisionModel(effectiveCfg, cleanKey, entry, PROBE_SINGLE_TIMEOUT_MS, options.signal);
                 if (usePrefixBreaker && res) {
-                  const st = prefixStats.get(prefix) || { ok: 0, fail: 0 };
-                  if (res.status === 'verified') st.ok++;
-                  else st.fail++;
+                  const st = prefixStats.get(prefix) || { ok: 0, fail: 0, hardFail: 0 };
+                  if (res.status === 'verified') {
+                    st.ok++;
+                  } else if (entry.visionSignal !== 'unknown_chat') {
+                    // Jangan biarkan kandidat eksplorasi unknown_chat memutus prefix aktif (mis. oc/)
+                    st.fail++;
+                    if (res.status === 'auth_failed' || res.billingBlocked || res.status === 'rate_limited') {
+                      st.hardFail++;
+                    }
+                  }
                   prefixStats.set(prefix, st);
                 }
                 return res;
