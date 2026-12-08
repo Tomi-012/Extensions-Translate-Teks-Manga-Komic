@@ -17,6 +17,8 @@ import {
   extractErrorText,
   isBillingRestrictionError,
   resolveNoThinkStyle,
+  nextFallbackNoThinkStyle,
+  applyGeminiThinkingConfig,
   applyNoThinkStyleToOpenAiPayload
 } from './vision-model-manager.js';
 
@@ -171,7 +173,7 @@ async function requestJson(url, options = {}, timeoutMs = 45000, externalSignal 
   }
 }
 
-function buildGeminiBody(messages, task, maxTokens, { disableThinking = false } = {}) {
+function buildGeminiBody(messages, task, maxTokens, { noThinkStyle = 'none' } = {}) {
   let systemText = '';
   const contents = [];
 
@@ -203,9 +205,7 @@ function buildGeminiBody(messages, task, maxTokens, { disableThinking = false } 
     temperature: task === 'vision' ? 0 : 0.3,
     maxOutputTokens: maxTokens
   };
-  if (disableThinking) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
-  }
+  applyGeminiThinkingConfig(generationConfig, noThinkStyle);
 
   const body = { contents, generationConfig };
   if (systemText) {
@@ -241,38 +241,35 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
   const noThinkStyle = task === 'vision' ? resolveNoThinkStyle(providerId, modelId) : 'none';
 
   if (cfg.chatType === 'gemini') {
-    const tryNoThink = noThinkStyle === 'gemini_budget_zero';
     const geminiHeaders = {
       'Content-Type': 'application/json',
       Accept: 'application/json'
     };
+    let curStyle = noThinkStyle;
     let payload;
-    try {
-      payload = await requestJson(
-        primaryUrl,
-        {
-          method: 'POST',
-          headers: geminiHeaders,
-          body: JSON.stringify(buildGeminiBody(messages, task, maxTokens, { disableThinking: tryNoThink }))
-        },
-        timeoutMs,
-        externalSignal
-      );
-    } catch (firstErr) {
-      if (isUserAbortError(firstErr, externalSignal)) throw createUserAbortError();
-      if (tryNoThink && firstErr?.status === 400 && /thinking|budget|unknown name/i.test(String(firstErr.message || ''))) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
         payload = await requestJson(
           primaryUrl,
           {
             method: 'POST',
             headers: geminiHeaders,
-            body: JSON.stringify(buildGeminiBody(messages, task, maxTokens, { disableThinking: false }))
+            body: JSON.stringify(buildGeminiBody(messages, task, maxTokens, { noThinkStyle: curStyle }))
           },
           timeoutMs,
           externalSignal
         );
-      } else {
-        throw firstErr;
+        break;
+      } catch (err) {
+        if (isUserAbortError(err, externalSignal)) throw createUserAbortError();
+        if (err?.status === 400 && attempt < 2) {
+          const nextStyle = nextFallbackNoThinkStyle(curStyle, err.message || '');
+          if (nextStyle !== null) {
+            curStyle = nextStyle;
+            continue;
+          }
+        }
+        throw err;
       }
     }
     const content = extractChatContent('gemini', payload);
@@ -315,47 +312,41 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
         'Content-Type': 'application/json',
         ...cfg.headers(cleanKey)
       };
+      let curStyle = noThinkStyle;
+      let useMaxCompTokens = false;
       let payload;
-      try {
-        payload = await requestJson(
-          endpoint,
-          { method: 'POST', headers, body: buildPayloadBody({ noThinkStyle }) },
-          timeoutMs,
-          externalSignal
-        );
-      } catch (firstErr) {
-        if (isUserAbortError(firstErr, externalSignal)) throw createUserAbortError();
-        if (firstErr?.status === 400) {
-          const msg = String(firstErr.message || '');
-          if (/max_completion_tokens|unsupported.*max_tokens/i.test(msg)) {
-            payload = await requestJson(
-              endpoint,
-              { method: 'POST', headers, body: buildPayloadBody({ useMaxCompletionTokens: true, noThinkStyle: 'none' }) },
-              timeoutMs,
-              externalSignal
-            );
-          } else if (
-            noThinkStyle !== 'none' &&
-            /enable_thinking|reasoning|chat_template|thinking|extra|unrecognized|unknown|unsupported|invalid/i.test(msg)
-          ) {
-            payload = await requestJson(
-              endpoint,
-              { method: 'POST', headers, body: buildPayloadBody({ noThinkStyle: 'none' }) },
-              timeoutMs,
-              externalSignal
-            );
-          } else if (noThinkStyle !== 'enable_thinking_false' && /enable_thinking/i.test(msg)) {
-            payload = await requestJson(
-              endpoint,
-              { method: 'POST', headers, body: buildPayloadBody({ noThinkStyle: 'enable_thinking_false' }) },
-              timeoutMs,
-              externalSignal
-            );
-          } else {
-            throw firstErr;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          payload = await requestJson(
+            endpoint,
+            {
+              method: 'POST',
+              headers,
+              body: buildPayloadBody({ useMaxCompletionTokens: useMaxCompTokens, noThinkStyle: curStyle })
+            },
+            timeoutMs,
+            externalSignal
+          );
+          break;
+        } catch (err) {
+          if (isUserAbortError(err, externalSignal)) throw createUserAbortError();
+          if (err?.status === 400 && attempt < 2) {
+            const msg = String(err.message || '');
+            if (!useMaxCompTokens && /max_completion_tokens|unsupported.*max_tokens/i.test(msg)) {
+              useMaxCompTokens = true;
+              continue;
+            }
+            const nextStyle = nextFallbackNoThinkStyle(curStyle, msg);
+            if (nextStyle !== null) {
+              curStyle = nextStyle;
+              continue;
+            }
+            if (curStyle !== 'enable_thinking_false' && /enable_thinking/i.test(msg)) {
+              curStyle = 'enable_thinking_false';
+              continue;
+            }
           }
-        } else {
-          throw firstErr;
+          throw err;
         }
       }
 

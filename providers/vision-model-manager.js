@@ -12,37 +12,123 @@ export const PROBE_FAST_MS = 6000;          // <= 6d: sangat cepat (⚡)
 export const PROBE_TARGET_MAX_MS = 12000;   // 6-12d: standar bagus (✓)
 export const PROBE_SINGLE_TIMEOUT_MS = 14000; // Batas keras probe 2-bubble: tolak model >14d saat kalibrasi
 export const PROBE_HARD_MAX_MS = 25000;     // Batas keras respon penuh: wajib < 25 detik
-const CALIBRATION_VERSION = 5;
+const CALIBRATION_VERSION = 6;
 
 export function resolveNoThinkStyle(providerId, modelId) {
   const pid = String(providerId || '').toLowerCase();
   const m = String(modelId || '').toLowerCase();
   if (pid === 'gemini') {
-    return /gemini-2\.5|gemini-3|gemini-flash/.test(m) ? 'gemini_budget_zero' : 'none';
+    if (/gemini-(?:[3-9]|\d{2})/.test(m)) return 'gemini_level_minimal';
+    if (m.includes('gemini-2.5-pro')) return 'gemini_budget_min';
+    if (m.includes('gemini-2.5') || m.includes('gemini-flash')) return 'gemini_budget_zero';
+    return 'none';
+  }
+  if (pid === 'glm-global' || pid === 'glm-coding' || pid === 'glm-cn') {
+    return 'glm_thinking_disabled';
   }
   if (pid === '9router') {
     return 'reasoning_effort_none';
   }
   if (pid === 'openrouter') {
-    return 'openrouter_reasoning_exclude';
+    return 'openrouter_reasoning_none';
   }
   if (pid === 'nvidia') {
-    return /nemotron|qwen|glm|deepseek|kimi/.test(m) ? 'nvidia_chat_template_kwargs' : 'none';
+    if (m.includes('kimi')) return 'chat_template_thinking_false';
+    return /nemotron|qwen|glm|deepseek|gemma|intern|thinking|reasoning/.test(m)
+      ? 'chat_template_enable_thinking_false'
+      : 'none';
   }
-  if (['alibaba', 'modelscope', 'glm-global', 'glm-coding', 'glm-cn'].includes(pid)) {
-    return /qwen|glm|deepseek|kimi/.test(m) ? 'enable_thinking_false' : 'none';
+  if (pid === 'sambanova') {
+    return /qwen|deepseek|gemma|glm|kimi|nemotron|thinking|reasoning/.test(m)
+      ? 'chat_template_enable_thinking_false'
+      : 'none';
+  }
+  if (pid === 'groq') {
+    return /qwen|gpt-oss|deepseek|reasoning|thinking/.test(m) ? 'reasoning_effort_none' : 'none';
+  }
+  if (pid === 'huggingface') {
+    return /qwen|glm|deepseek|kimi|nemotron|gpt-oss|intern|thinking|reasoning/.test(m)
+      ? 'reasoning_effort_none'
+      : 'none';
+  }
+  if (pid === 'alibaba' || pid === 'modelscope') {
+    return /qwen|qvq|glm|deepseek|kimi|intern|thinking/.test(m) ? 'enable_thinking_false' : 'none';
   }
   return 'none';
+}
+
+export function nextFallbackNoThinkStyle(currentStyle, errText) {
+  const err = String(errText || '').toLowerCase();
+  const isParamErr = /enable_thinking|thinking|reasoning|chat_template|budget|level|effort|extra|unrecognized|unknown|unsupported|invalid|mandatory|minimum|enum|range/.test(err);
+  if (!isParamErr) return null;
+  switch (currentStyle) {
+    case 'none':
+      return null;
+    case 'gemini_level_minimal':
+      if (/unknown|unrecognized/.test(err) && err.includes('thinkinglevel')) return 'gemini_budget_zero';
+      if (/minimal|level|enum|unsupported|invalid|pro/.test(err)) return 'gemini_level_low';
+      return 'none';
+    case 'gemini_level_low':
+      return 'none';
+    case 'gemini_budget_zero':
+      if (/minimum|cannot|must be|range|pro|greater|>\s*0|128/.test(err)) return 'gemini_budget_min';
+      if (/thinkinglevel|deprecated|not supported|budget/.test(err) && !/unknown name/.test(err)) {
+        return 'gemini_level_minimal';
+      }
+      return 'none';
+    case 'gemini_budget_min':
+      return 'none';
+    case 'openrouter_reasoning_none':
+      return !/unknown|unrecognized|extra/.test(err) ? 'openrouter_reasoning_minimal' : 'none';
+    case 'openrouter_reasoning_minimal':
+      return 'none';
+    case 'reasoning_effort_none':
+      if (!/unknown|unrecognized|extra/.test(err) && /none|enum|allowed|invalid|low|effort/.test(err)) {
+        return 'reasoning_effort_low';
+      }
+      return 'none';
+    case 'reasoning_effort_low':
+      return 'none';
+    case 'glm_thinking_disabled':
+    case 'chat_template_enable_thinking_false':
+    case 'chat_template_thinking_false':
+    case 'enable_thinking_false':
+      return 'none';
+    default:
+      return 'none';
+  }
+}
+
+export function applyGeminiThinkingConfig(generationConfig, style) {
+  if (!generationConfig || typeof generationConfig !== 'object') return generationConfig;
+  if (style === 'gemini_budget_zero') {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  } else if (style === 'gemini_budget_min') {
+    generationConfig.thinkingConfig = { thinkingBudget: 128 };
+  } else if (style === 'gemini_level_minimal') {
+    generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+  } else if (style === 'gemini_level_low') {
+    generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+  }
+  return generationConfig;
 }
 
 export function applyNoThinkStyleToOpenAiPayload(payload, style) {
   if (!payload || typeof payload !== 'object') return payload;
   if (style === 'reasoning_effort_none') {
     payload.reasoning_effort = 'none';
-  } else if (style === 'openrouter_reasoning_exclude') {
+  } else if (style === 'reasoning_effort_low') {
+    payload.reasoning_effort = 'low';
+  } else if (style === 'openrouter_reasoning_none') {
     payload.reasoning = { effort: 'none', exclude: true };
-  } else if (style === 'nvidia_chat_template_kwargs') {
+  } else if (style === 'openrouter_reasoning_minimal') {
+    payload.reasoning = { effort: 'minimal', exclude: true };
+  } else if (style === 'glm_thinking_disabled') {
+    payload.thinking = { type: 'disabled' };
+  } else if (style === 'chat_template_enable_thinking_false') {
     payload.chat_template_kwargs = { enable_thinking: false };
+  } else if (style === 'chat_template_thinking_false') {
+    payload.chat_template_kwargs = { thinking: false };
   } else if (style === 'enable_thinking_false') {
     payload.enable_thinking = false;
   }
@@ -535,11 +621,11 @@ export function classifyVisionSupport(providerId, modelId, rawEntry = null, cfg 
     return 'no';
   }
   if (providerId === 'groq') {
-    if (/llama-4|vision|llava|vl\b/.test(id)) return 'name_yes';
+    if (/llama-4|vision|llava|vl\b|qwen(?:3\.[5-9]|[4-9])|gemma-[3-9]/.test(id)) return 'name_yes';
     return 'no';
   }
   if (providerId === 'sambanova') {
-    if (/llama-4|llama-3\.2-\d+b-vision|vision|vl\b|qwen.*vl|multimodal/.test(id)) return 'name_yes';
+    if (/llama-4|llama-3\.2-\d+b-vision|vision|vl\b|qwen.*vl|qwen(?:3\.[5-9]|[4-9])|gemma-[3-9]|kimi-k(?:2\.5|[3-9])|nemotron.*vl|multimodal/.test(id)) return 'name_yes';
     return 'no';
   }
 
@@ -742,8 +828,9 @@ function computeProbePriorityScore(providerId, entry, rawEntry = null) {
   // Utamakan tier cepat agar wave awal cepat menemukan model < 7 detik
   if (detectFastTier(id)) score += 16;
 
-  // Penalti ringan pada model reasoning berat di urutan probe awal (sering lebih lambat untuk OCR)
-  if (detectReasoningCapability(id)) score -= 8;
+  // Penalti kuat pada varian thinking-only di urutan probe awal agar model cepat non-thinking diuji dulu
+  if (/(?:^|[-_/.])(thinking|qwq|qvq|r1)(?:[-_/.:]|$)/i.test(id)) score -= 20;
+  else if (detectReasoningCapability(id)) score -= 10;
   if (/(?:opus|ultra|405b|671b)/i.test(id)) score -= 10;
   if (/(?:preview|exp|beta|alpha)/i.test(id)) score -= 3;
 
@@ -1256,9 +1343,7 @@ function buildVisionProbeRequest(cfg, apiKey, modelEntry, opts = {}) {
       temperature: 0,
       maxOutputTokens: 512
     };
-    if (noThinkStyle === 'gemini_budget_zero') {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
+    applyGeminiThinkingConfig(generationConfig, noThinkStyle);
     return {
       url: targetUrl,
       method: 'POST',
@@ -1349,42 +1434,49 @@ export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs 
   }
   let latencyMs = Date.now() - started;
 
-  // Retry 1x jika HTTP 400 parameter mismatch (thinkingConfig / reasoning / chat_template / enable_thinking / max_completion_tokens)
-  if (!resp.ok && resp.status === 400) {
+  // Retry hingga 2x jika HTTP 400 parameter mismatch (thinkingConfig / reasoning / chat_template / thinking / enable_thinking / max_completion_tokens)
+  let curNoThinkStyle = initialNoThinkStyle;
+  let useMaxCompTokens = false;
+  let retryAttempts = 0;
+  while (!resp.ok && resp.status === 400 && retryAttempts < 2) {
     const remainingMs = hardTimeout - latencyMs;
-    if (remainingMs > 3000) {
-      let retryOpts = null;
-      const errText = resp.error || '';
-      if (cfg.chatType === 'gemini') {
-        if (initialNoThinkStyle !== 'none' && /thinking|budget|unknown name/i.test(errText)) {
-          retryOpts = { noThinkStyle: 'none', chatUrlOverride: activeChatUrl };
-        }
-      } else {
-        if (/max_completion_tokens|unsupported.*max_tokens/i.test(errText)) {
-          retryOpts = { useMaxCompletionTokens: true, noThinkStyle: 'none', chatUrlOverride: activeChatUrl };
-        } else if (
-          initialNoThinkStyle !== 'none' &&
-          /enable_thinking|reasoning|chat_template|thinking|extra|unrecognized|unknown|unsupported|invalid/i.test(errText)
-        ) {
-          retryOpts = { noThinkStyle: 'none', chatUrlOverride: activeChatUrl };
-        } else if (initialNoThinkStyle !== 'enable_thinking_false' && /enable_thinking/i.test(errText)) {
-          retryOpts = { noThinkStyle: 'enable_thinking_false', chatUrlOverride: activeChatUrl };
-        }
+    if (remainingMs <= 3000) break;
+    const errText = resp.error || '';
+    let nextOpts = null;
+    if (cfg.chatType === 'gemini') {
+      const nextStyle = nextFallbackNoThinkStyle(curNoThinkStyle, errText);
+      if (nextStyle !== null) {
+        curNoThinkStyle = nextStyle;
+        nextOpts = { noThinkStyle: curNoThinkStyle, chatUrlOverride: activeChatUrl };
       }
-      if (retryOpts) {
-        const retryStarted = Date.now();
-        req = buildVisionProbeRequest(cfg, apiKey, modelEntry, retryOpts);
-        resp = await fetchJsonWithTimeout(
-          req.url,
-          { method: req.method, headers: req.headers, body: req.body, signal },
-          Math.min(hardTimeout, remainingMs)
-        );
-        if (resp.userAborted || signal?.aborted) {
-          return { status: 'user_aborted', latencyMs: Date.now() - started, error: 'Dibatalkan oleh pengguna' };
+    } else {
+      if (!useMaxCompTokens && /max_completion_tokens|unsupported.*max_tokens/i.test(errText)) {
+        useMaxCompTokens = true;
+        nextOpts = { useMaxCompletionTokens: true, noThinkStyle: curNoThinkStyle, chatUrlOverride: activeChatUrl };
+      } else {
+        const nextStyle = nextFallbackNoThinkStyle(curNoThinkStyle, errText);
+        if (nextStyle !== null) {
+          curNoThinkStyle = nextStyle;
+          nextOpts = { useMaxCompletionTokens: useMaxCompTokens, noThinkStyle: curNoThinkStyle, chatUrlOverride: activeChatUrl };
+        } else if (curNoThinkStyle !== 'enable_thinking_false' && /enable_thinking/i.test(errText)) {
+          curNoThinkStyle = 'enable_thinking_false';
+          nextOpts = { useMaxCompletionTokens: useMaxCompTokens, noThinkStyle: curNoThinkStyle, chatUrlOverride: activeChatUrl };
         }
-        latencyMs = Date.now() - retryStarted;
       }
     }
+    if (!nextOpts) break;
+    retryAttempts++;
+    const retryStarted = Date.now();
+    req = buildVisionProbeRequest(cfg, apiKey, modelEntry, nextOpts);
+    resp = await fetchJsonWithTimeout(
+      req.url,
+      { method: req.method, headers: req.headers, body: req.body, signal },
+      Math.min(hardTimeout, remainingMs)
+    );
+    if (resp.userAborted || signal?.aborted) {
+      return { status: 'user_aborted', latencyMs: Date.now() - started, error: 'Dibatalkan oleh pengguna' };
+    }
+    latencyMs = Date.now() - retryStarted;
   }
 
   // Khusus GLM Global: bila endpoint standard ditolak billing/plan (402/1113/1309/404), coba endpoint Coding Plan!
