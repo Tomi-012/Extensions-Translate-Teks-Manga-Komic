@@ -308,7 +308,7 @@ function detectBatchCoordScale(items) {
 
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
-    const b2d = getFirstDefinedValue(item, ['box_2d', 'box2d', 'region.box_2d']);
+    const b2d = getFirstDefinedValue(item, ['box_2d', 'bbox_2d', 'box2d', 'region.box_2d', 'region.bbox_2d']);
     if (Array.isArray(b2d) && b2d.length >= 4) {
       hasBox2d = true;
       for (let i = 0; i < 4; i++) {
@@ -338,7 +338,7 @@ function detectBatchCoordScale(items) {
 
 export function resolveGeometry(item, batchScale = null, coordOrder = 'yx') {
   // 1. Prioritas utama: box_2d = [ymin, xmin, ymax, xmax] (standar grounding 0..1000), atau [xmin, ymin, xmax, ymax] jika coordOrder === 'xy'
-  const rawBox2d = getFirstDefinedValue(item, ['box_2d', 'box2d', 'region.box_2d', 'region.box2d']);
+  const rawBox2d = getFirstDefinedValue(item, ['box_2d', 'bbox_2d', 'box2d', 'region.box_2d', 'region.bbox_2d', 'region.box2d']);
   if (Array.isArray(rawBox2d) && rawBox2d.length >= 4) {
     const vals = rawBox2d.slice(0, 4).map(coerceNumber);
     if (!vals.some(v => v === null)) {

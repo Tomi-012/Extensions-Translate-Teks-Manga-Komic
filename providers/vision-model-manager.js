@@ -12,7 +12,7 @@ export const PROBE_FAST_MS = 6000;          // <= 6d: sangat cepat (⚡)
 export const PROBE_TARGET_MAX_MS = 12000;   // 6-12d: standar bagus (✓)
 export const PROBE_SINGLE_TIMEOUT_MS = 14000; // Batas keras probe 2-bubble: tolak model >14d saat kalibrasi
 export const PROBE_HARD_MAX_MS = 25000;     // Batas keras respon penuh: wajib < 25 detik
-const CALIBRATION_VERSION = 7;
+const CALIBRATION_VERSION = 8;
 
 export function resolveNoThinkStyle(providerId, modelId) {
   const pid = String(providerId || '').toLowerCase();
@@ -149,7 +149,7 @@ export const PROBE_VISION_IMAGE_BASE64 =
 export const PROBE_VISION_IMAGE_DATA_URL = `data:image/png;base64,${PROBE_VISION_IMAGE_BASE64}`;
 
 export const PROBE_VISION_PROMPT =
-  'Locate both speech bubbles in this image and return ONLY a JSON array: [{"text":"exact text","box_2d":[ymin,xmin,ymax,xmax]}] with integer coordinates 0..1000 (ymin=top, xmin=left, ymax=bottom, xmax=right). No markdown.';
+  'Locate both speech bubbles and transcribe the exact text inside each bubble. Return ONLY a JSON array: [{"text":"exact text inside bubble","box_2d":[ymin,xmin,ymax,xmax]}] where box_2d encloses the entire speech bubble in integer coordinates 0..1000 (ymin=top, xmin=left, ymax=bottom, xmax=right). No markdown.';
 
 // ==================== KONFIGURASI ENDPOINT PROVIDER (0 MODEL HARDCODE) ====================
 
@@ -203,11 +203,11 @@ export const PROVIDER_CONFIGS = {
     preAuthOnList: false,
     multiUpstream: true,
     allowUnmarkedGenerationalVision: true,
-    targetVerified: 5,
-    waveSize: 4,
-    maxProbeTotal: 12,
-    probeConcurrency: 4,
-    maxModels: 20
+    targetVerified: 3,
+    waveSize: 3,
+    maxProbeTotal: 6,
+    probeConcurrency: 2,
+    maxModels: 16
   },
   gemini: {
     id: 'gemini',
@@ -870,9 +870,11 @@ function computeProbePriorityScore(providerId, entry, rawEntry = null) {
     if (/-(?:medium|high)$/i.test(id)) score -= 4;
   }
 
-  // ModelScope: utamakan namespace publik resmi Qwen/* agar langsung diuji di Gelombang 1
+  // ModelScope: utamakan namespace publik resmi Qwen/* ukuran standar cepat (hemat Magicubes & langsung lolos di Gelombang 1)
   if (providerId === 'modelscope') {
     if (/^qwen\//i.test(id)) score += 18;
+    if (/(?:^|[-_/])(?:7b|9b|14b|27b|32b|35b)(?:[-_/.:]|$)/i.test(id)) score += 6;
+    if (/(?:^|[-_/])(?:122b|241b|397b)(?:[-_/.:]|$)/i.test(id)) score -= 4;
   }
 
   return Math.round(score * 10) / 10;
@@ -1326,7 +1328,7 @@ export function validateVisionProbeOutput(text, fromReasoning = false) {
 
   for (const item of items) {
     const txt = String(item.text || item.original || item.translation || item.label || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-    const coords = normalizeProbeBox(item.box_2d || item.box2d || item.bbox || item.box);
+    const coords = normalizeProbeBox(item.box_2d || item.bbox_2d || item.box2d || item.bbox || item.box);
     if (!coords) continue;
     if (!boxAlpha && txt.includes('ALPHA') && txt.includes('12')) boxAlpha = coords;
     else if (!boxManga && txt.includes('MANGA') && txt.includes('42')) boxManga = coords;
@@ -1700,7 +1702,16 @@ function buildWaveQueue(candidates, providerId = '') {
     return queue;
   }
 
-  // Untuk ModelScope / provider dengan sinyal campuran: uji dulu yang explicit/name_yes, baru generational
+  // Untuk ModelScope: prioritaskan namespace resmi Qwen/* paling depan agar Gelombang 1 langsung lulus & hemat Magicubes
+  if (String(providerId || '').toLowerCase() === 'modelscope') {
+    const qwenOfficial = candidates.filter(c => /^qwen\//i.test(c.id));
+    const others = candidates.filter(c => !/^qwen\//i.test(c.id));
+    const otherStrong = others.filter(c => c.visionSignal !== 'generational');
+    const otherGen = others.filter(c => c.visionSignal === 'generational');
+    return [...qwenOfficial, ...interleaveByDiversityBucket(otherStrong), ...interleaveByDiversityBucket(otherGen)];
+  }
+
+  // Untuk provider lain dengan sinyal campuran: uji dulu yang explicit/name_yes, baru generational
   const strong = candidates.filter(c => c.visionSignal !== 'generational');
   const gen = candidates.filter(c => c.visionSignal === 'generational');
   return [...interleaveByDiversityBucket(strong), ...interleaveByDiversityBucket(gen)];
@@ -2195,8 +2206,9 @@ export async function discoverModels(providerId, apiKey, options = {}) {
             cursor < queue.length &&
             totalProbed < maxProbeTotal
           ) {
-            // Early-stop cepat: begitu sudah ada >= 2 model cepat (<= 6d), langsung selesai!
-            if (verifiedList.filter(m => m.latencyMs <= PROBE_FAST_MS).length >= 2) break;
+            // Early-stop cepat: begitu sudah ada >= 2 model cepat (<= 6d), atau khusus ModelScope >= 1 model cepat agar hemat Magicubes & hindari burst 429!
+            const fastCount = verifiedList.filter(m => m.latencyMs <= PROBE_FAST_MS).length;
+            if (fastCount >= 2 || (pid === 'modelscope' && fastCount >= 1)) break;
             const remainingBudget = maxProbeTotal - totalProbed;
             const targetBatch = Math.min(waveSize, remainingBudget);
             const waveBatch = [];
