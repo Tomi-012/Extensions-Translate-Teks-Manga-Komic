@@ -12,7 +12,7 @@ export const PROBE_FAST_MS = 6000;          // <= 6d: sangat cepat (⚡)
 export const PROBE_TARGET_MAX_MS = 12000;   // 6-12d: standar bagus (✓)
 export const PROBE_SINGLE_TIMEOUT_MS = 14000; // Batas keras probe 2-bubble: tolak model >14d saat kalibrasi
 export const PROBE_HARD_MAX_MS = 25000;     // Batas keras respon penuh: wajib < 25 detik
-const CALIBRATION_VERSION = 8;
+const CALIBRATION_VERSION = 9;
 
 export function resolveNoThinkStyle(providerId, modelId) {
   const pid = String(providerId || '').toLowerCase();
@@ -59,7 +59,7 @@ export function resolveNoThinkStyle(providerId, modelId) {
 
 export function nextFallbackNoThinkStyle(currentStyle, errText) {
   const err = String(errText || '').toLowerCase();
-  const isParamErr = /enable_thinking|thinking|reasoning|chat_template|budget|level|effort|extra|unrecognized|unknown|unsupported|invalid|mandatory|minimum|enum|range/.test(err);
+  const isParamErr = /enable_thinking|thinking|reasoning|chat_template|budget|level|effort|extra|unrecognized|unknown|unsupported|invalid|mandatory|minimum|enum|range|思考|关闭思考/.test(err);
   if (!isParamErr) return null;
   switch (currentStyle) {
     case 'none':
@@ -90,6 +90,8 @@ export function nextFallbackNoThinkStyle(currentStyle, errText) {
     case 'reasoning_effort_low':
       return 'none';
     case 'glm_thinking_disabled':
+      if (/low|思考|关闭思考/.test(err)) return 'reasoning_effort_low';
+      return 'none';
     case 'chat_template_enable_thinking_false':
     case 'chat_template_thinking_false':
     case 'enable_thinking_false':
@@ -167,9 +169,9 @@ export const PROVIDER_CONFIGS = {
     preAuthOnList: true,
     multiUpstream: true,
     prefixCircuitBreaker: true,
-    targetVerified: 5,
+    targetVerified: 6,
     waveSize: 5,
-    maxProbeTotal: 15,
+    maxProbeTotal: 20,
     probeConcurrency: 5,
     maxModels: 24
   },
@@ -364,10 +366,11 @@ export const PROVIDER_CONFIGS = {
     chatType: 'openai',
     chatUrl: () => 'https://integrate.api.nvidia.com/v1/chat/completions',
     preAuthOnList: false,
-    targetVerified: 5,
-    waveSize: 4,
-    maxProbeTotal: 12,
-    probeConcurrency: 4,
+    allowUnmarkedGenerationalVision: true,
+    targetVerified: 6,
+    waveSize: 5,
+    maxProbeTotal: 14,
+    probeConcurrency: 5,
     maxModels: 20
   },
   sambanova: {
@@ -612,7 +615,7 @@ export function classifyVisionSupport(providerId, modelId, rawEntry = null, cfg 
     return 'no';
   }
   if (providerId === 'glm-global' || providerId === 'glm-coding' || providerId === 'glm-cn') {
-    if (/glm-\d+(?:\.\d+)?v/i.test(id) || /vision|multimodal/i.test(id)) return 'name_yes';
+    if (/glm-\d+(?:\.\d+)?v|glm-5\.[3-9]-flash|glm-5\.[4-9]|glm-[6-9]|vision|multimodal/i.test(id)) return 'name_yes';
     return 'no';
   }
   if (providerId === 'alibaba') {
@@ -635,9 +638,9 @@ export function classifyVisionSupport(providerId, modelId, rawEntry = null, cfg 
     return 'no';
   }
 
-  // Pola universal VLM / Multimodal modern (9Router, ModelScope, NVIDIA, dll.)
+  // Pola universal VLM / Native Multimodal modern (termasuk model tanpa label "vision"/"vl" seperti Qwen3.5+/4, Nemotron Bolt/Omni, MiniMax M3+, GLM 5.3-Flash/5.4, Gemma 3/4, Claude, GPT-4o/5, Gemini)
   if (
-    /(?:^|[-_/.])(vision|vl\d*|vlm|internvl[\w.]*|omni|multimodal|pixtral|llava|aya-vision|smolvlm|molmo|kosmos|neva|vila|phi-\d+-multimodal|gpt-4o|gpt-4\.1|gpt-[5-9]|claude|gemini|gemma-[3-9]|glm-\d+(?:\.\d+)?v|llama-4|llama-3\.2-(?:11b|90b)-vision|qwen(?:2(?:\.5)?|3)?-?vl|qvq|mimo-v\d+-omni|ernie-[\d.]+-vl|mistral-small-[3-9]|minicpm-v|deepseek-vl)(?:[-_/.:]|$)/i.test(
+    /(?:^|[-_/.])(vision|vl\d*|vlm|internvl[\w.]*|omni|multimodal|pixtral|llava|aya-vision|smolvlm|molmo|kosmos|neva|vila|phi-\d+-multimodal|gpt-4o|gpt-4\.1|gpt-[5-9]|claude|gemini|gemma-[3-9]|glm-\d+(?:\.\d+)?v|glm-5\.[3-9]-flash|glm-5\.[4-9]|glm-[6-9]|llama-4|llama-3\.2-(?:11b|90b)-vision|qwen(?:2(?:\.5)?|3)?-?vl|qwen(?:3\.[5-9]|[4-9])|qvq|nemotron-3(?:\.\d+)?-(?:bolt|super|nano-omni)|minimax-m[3-9]|mimo-v\d+-omni|ernie-[\d.]+-vl|mistral-(?:small|medium|large)-[3-9]|minicpm-v|deepseek-vl|deepseek-v4\.[1-9]|deepseek-v[5-9])(?:[-_/.:]|$)/i.test(
       id
     )
   ) {
@@ -698,7 +701,8 @@ export function shouldExcludeModel(providerId, modelId, rawEntry = null) {
     if (ctx > 0 && ctx < 4096) return true;
   }
 
-  if (/omni/i.test(id)) return true;
+  // Hanya kecualikan omni-realtime (audio/live streaming), BUKAN model omni teks+gambar (seperti nemotron-3-nano-omni & qwen3.8-omni-flash)
+  if (/omni.*realtime|realtime.*omni/i.test(id)) return true;
 
   for (const pattern of EXCLUDE_PATTERNS) {
     if (pattern.test(id)) return true;
@@ -2206,9 +2210,9 @@ export async function discoverModels(providerId, apiKey, options = {}) {
             cursor < queue.length &&
             totalProbed < maxProbeTotal
           ) {
-            // Early-stop cepat: begitu sudah ada >= 2 model cepat (<= 6d), atau khusus ModelScope >= 1 model cepat agar hemat Magicubes & hindari burst 429!
+            // Early-stop cepat: ModelScope berhenti di >=1 model cepat (hemat Magicubes), provider lain berhenti di >=4 model cepat agar pilihan dropdown lengkap namun tetap cepat!
             const fastCount = verifiedList.filter(m => m.latencyMs <= PROBE_FAST_MS).length;
-            if (fastCount >= 2 || (pid === 'modelscope' && fastCount >= 1)) break;
+            if (fastCount >= 4 || (pid === 'modelscope' && fastCount >= 1)) break;
             const remainingBudget = maxProbeTotal - totalProbed;
             const targetBatch = Math.min(waveSize, remainingBudget);
             const waveBatch = [];
