@@ -1,12 +1,32 @@
 // Screen Translator Pro - Content Script
-// Version 2.3.1: Clean Capture (Zero UI Leak) + Document-Anchored Precision Overlay +
-// Whole-Word Binary-Search Typography + Post-DOM Anti-Clip + Final-Box Anti-Overlap
+// Version 2.3.2: Brand Floating Bubble (Matched to Mobile) + Clean Capture + Document-Anchored Precision Overlay
 
 (function () {
   'use strict';
 
+  function getBrandLogoUrl() {
+    try {
+      if (typeof chrome !== 'undefined' && chrome.runtime && typeof chrome.runtime.getURL === 'function') {
+        return chrome.runtime.getURL('icons/icon128.png');
+      }
+    } catch {
+      // ignore
+    }
+    return '';
+  }
+
+  function buildTranslateIconHtml() {
+    const logoUrl = getBrandLogoUrl();
+    if (logoUrl) {
+      return `<img class="st-fab-logo" src="${logoUrl}" alt="Screen Translator Pro" draggable="false" />`;
+    }
+    return `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#ea580c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14h6"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>`;
+  }
+
   const ICONS = {
-    translate: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14h6"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>`,
+    get translate() {
+      return buildTranslateIconHtml();
+    },
     close: `<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`,
     stop: `<span class="st-stop-wrap"><svg class="st-stop-ring" width="38" height="38" viewBox="0 0 38 38" fill="none"><circle cx="19" cy="19" r="16" stroke="rgba(255,255,255,0.28)" stroke-width="3"/><path d="M19 3 A16 16 0 0 1 35 19" stroke="#ffffff" stroke-width="3" stroke-linecap="round"/></svg><svg class="st-stop-square" width="16" height="16" viewBox="0 0 24 24" fill="#ffffff"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg></span>`
   };
@@ -41,7 +61,7 @@
     createFloatingButton();
     createOverlayContainer();
     loadButtonPosition();
-    log('Content script initialized (v2.3.1 Precision Overlay)');
+    log('Content script initialized (v2.3.2 Brand Floating Bubble + Precision Overlay)');
   }
 
   // ==================== FLOATING ACTION BUTTON ====================

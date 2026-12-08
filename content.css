@@ -6,26 +6,39 @@
   bottom: 24px !important;
   width: 56px !important;
   height: 56px !important;
+  padding: 6px !important;
+  box-sizing: border-box !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
   border-radius: 50% !important;
-  background: linear-gradient(135deg, #ff6b35, #f7931e) !important;
-  color: #fff !important;
+  background: #fff9f0 !important;
+  color: #ea580c !important;
   cursor: pointer !important;
   z-index: 2147483647 !important;
-  border: 2px solid rgba(255, 255, 255, 0.5) !important;
-  box-shadow: 0 4px 15px rgba(255, 107, 53, 0.5), 0 2px 5px rgba(0, 0, 0, 0.2) !important;
-  transition: transform 0.2s ease, box-shadow 0.2s ease !important;
+  border: 2px solid #ea580c !important;
+  box-shadow: 0 6px 18px rgba(234, 88, 12, 0.34), 0 2px 6px rgba(0, 0, 0, 0.22) !important;
+  user-select: none !important;
+  transition: transform 0.2s ease, box-shadow 0.2s ease, background 0.2s ease, border-color 0.2s ease !important;
 }
 
 #st-fab:hover {
-  transform: scale(1.1) !important;
-  box-shadow: 0 6px 20px rgba(255, 107, 53, 0.6) !important;
+  transform: scale(1.08) !important;
+  box-shadow: 0 8px 22px rgba(234, 88, 12, 0.45), 0 3px 8px rgba(0, 0, 0, 0.24) !important;
 }
 
 #st-fab:active {
   transform: scale(0.95) !important;
+}
+
+#st-fab .st-fab-logo {
+  width: 100% !important;
+  height: 100% !important;
+  display: block !important;
+  object-fit: contain !important;
+  pointer-events: none !important;
+  user-select: none !important;
+  -webkit-user-drag: none !important;
 }
 
 #st-fab svg {
@@ -34,8 +47,10 @@
 }
 
 #st-fab.loading {
+  padding: 0 !important;
   background: linear-gradient(135deg, #ef4444, #dc2626) !important;
-  border-color: rgba(254, 202, 202, 0.9) !important;
+  color: #fff !important;
+  border-color: #fca5a5 !important;
   animation: st-pulse-stop 1.2s ease-in-out infinite !important;
 }
 
