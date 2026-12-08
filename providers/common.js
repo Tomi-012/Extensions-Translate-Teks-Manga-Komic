@@ -15,13 +15,15 @@ import {
   clearProviderCache,
   classifyError,
   extractErrorText,
-  isBillingRestrictionError
+  isBillingRestrictionError,
+  resolveNoThinkStyle,
+  applyNoThinkStyleToOpenAiPayload
 } from './vision-model-manager.js';
 
 const DEFAULT_TEXT_MAX_TOKENS = 4096;
 const DEFAULT_VISION_MAX_TOKENS = 4096;
 const DEFAULT_TEXT_TIMEOUT_MS = 25000;
-const DEFAULT_VISION_TIMEOUT_MS = 45000;
+const DEFAULT_VISION_TIMEOUT_MS = 25000;
 
 const VISION_SYSTEM_PROMPT =
   'You are a strict manga/comic Vision OCR & translation engine. Follow the requested JSON schema precisely and return ONLY compact valid JSON with no markdown, no code fences, and no commentary.';
@@ -169,17 +171,6 @@ async function requestJson(url, options = {}, timeoutMs = 45000, externalSignal 
   }
 }
 
-function shouldProactivelyDisableThinking(providerId, modelId) {
-  const m = String(modelId || '').toLowerCase();
-  if (providerId === 'gemini') {
-    return /gemini-2\.5|gemini-3|gemini-flash/.test(m);
-  }
-  if (['alibaba', 'modelscope', 'glm-global', 'glm-coding', 'glm-cn', 'nvidia'].includes(providerId)) {
-    return /qwen|glm|nemotron|deepseek|kimi/.test(m);
-  }
-  return false;
-}
-
 function buildGeminiBody(messages, task, maxTokens, { disableThinking = false } = {}) {
   let systemText = '';
   const contents = [];
@@ -247,8 +238,10 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
     throw createUserAbortError();
   }
 
+  const noThinkStyle = task === 'vision' ? resolveNoThinkStyle(providerId, modelId) : 'none';
+
   if (cfg.chatType === 'gemini') {
-    const tryNoThink = task === 'vision' && shouldProactivelyDisableThinking(providerId, modelId);
+    const tryNoThink = noThinkStyle === 'gemini_budget_zero';
     const geminiHeaders = {
       'Content-Type': 'application/json',
       Accept: 'application/json'
@@ -310,13 +303,10 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
     } else {
       payload.max_tokens = maxTokens;
     }
-    if (opts.disableThinking) {
-      payload.enable_thinking = false;
-    }
+    applyNoThinkStyleToOpenAiPayload(payload, opts.noThinkStyle || 'none');
     return JSON.stringify(payload);
   };
 
-  const proactiveDisableThinking = task === 'vision' && shouldProactivelyDisableThinking(providerId, modelId);
   let lastError = null;
   for (const endpoint of endpoints) {
     if (externalSignal?.aborted) throw createUserAbortError();
@@ -329,7 +319,7 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
       try {
         payload = await requestJson(
           endpoint,
-          { method: 'POST', headers, body: buildPayloadBody({ disableThinking: proactiveDisableThinking }) },
+          { method: 'POST', headers, body: buildPayloadBody({ noThinkStyle }) },
           timeoutMs,
           externalSignal
         );
@@ -337,24 +327,27 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
         if (isUserAbortError(firstErr, externalSignal)) throw createUserAbortError();
         if (firstErr?.status === 400) {
           const msg = String(firstErr.message || '');
-          if (proactiveDisableThinking && /enable_thinking|extra|unrecognized|unknown/i.test(msg)) {
+          if (/max_completion_tokens|unsupported.*max_tokens/i.test(msg)) {
             payload = await requestJson(
               endpoint,
-              { method: 'POST', headers, body: buildPayloadBody({ disableThinking: false }) },
+              { method: 'POST', headers, body: buildPayloadBody({ useMaxCompletionTokens: true, noThinkStyle: 'none' }) },
               timeoutMs,
               externalSignal
             );
-          } else if (!proactiveDisableThinking && /enable_thinking/i.test(msg)) {
+          } else if (
+            noThinkStyle !== 'none' &&
+            /enable_thinking|reasoning|chat_template|thinking|extra|unrecognized|unknown|unsupported|invalid/i.test(msg)
+          ) {
             payload = await requestJson(
               endpoint,
-              { method: 'POST', headers, body: buildPayloadBody({ disableThinking: true }) },
+              { method: 'POST', headers, body: buildPayloadBody({ noThinkStyle: 'none' }) },
               timeoutMs,
               externalSignal
             );
-          } else if (/max_completion_tokens|unsupported.*max_tokens/i.test(msg)) {
+          } else if (noThinkStyle !== 'enable_thinking_false' && /enable_thinking/i.test(msg)) {
             payload = await requestJson(
               endpoint,
-              { method: 'POST', headers, body: buildPayloadBody({ useMaxCompletionTokens: true }) },
+              { method: 'POST', headers, body: buildPayloadBody({ noThinkStyle: 'enable_thinking_false' }) },
               timeoutMs,
               externalSignal
             );

@@ -8,9 +8,46 @@ import { sanitizeApiKey } from '../utils/storage.js';
 
 // ==================== KONSTANTA KECEPATAN & CACHE ====================
 
-export const PROBE_FAST_MS = 7000;        // <= 7d: sangat cepat (⚡)
-export const PROBE_TARGET_MAX_MS = 18000; // 7-18d: standar bagus (✓)
-export const PROBE_HARD_MAX_MS = 30000;   // Batas keras: wajib < 30 detik (tidak boleh >= 30d)
+export const PROBE_FAST_MS = 6000;          // <= 6d: sangat cepat (⚡)
+export const PROBE_TARGET_MAX_MS = 12000;   // 6-12d: standar bagus (✓)
+export const PROBE_SINGLE_TIMEOUT_MS = 14000; // Batas keras probe 2-bubble: tolak model >14d saat kalibrasi
+export const PROBE_HARD_MAX_MS = 25000;     // Batas keras respon penuh: wajib < 25 detik
+const CALIBRATION_VERSION = 5;
+
+export function resolveNoThinkStyle(providerId, modelId) {
+  const pid = String(providerId || '').toLowerCase();
+  const m = String(modelId || '').toLowerCase();
+  if (pid === 'gemini') {
+    return /gemini-2\.5|gemini-3|gemini-flash/.test(m) ? 'gemini_budget_zero' : 'none';
+  }
+  if (pid === '9router') {
+    return 'reasoning_effort_none';
+  }
+  if (pid === 'openrouter') {
+    return 'openrouter_reasoning_exclude';
+  }
+  if (pid === 'nvidia') {
+    return /nemotron|qwen|glm|deepseek|kimi/.test(m) ? 'nvidia_chat_template_kwargs' : 'none';
+  }
+  if (['alibaba', 'modelscope', 'glm-global', 'glm-coding', 'glm-cn'].includes(pid)) {
+    return /qwen|glm|deepseek|kimi/.test(m) ? 'enable_thinking_false' : 'none';
+  }
+  return 'none';
+}
+
+export function applyNoThinkStyleToOpenAiPayload(payload, style) {
+  if (!payload || typeof payload !== 'object') return payload;
+  if (style === 'reasoning_effort_none') {
+    payload.reasoning_effort = 'none';
+  } else if (style === 'openrouter_reasoning_exclude') {
+    payload.reasoning = { effort: 'none', exclude: true };
+  } else if (style === 'nvidia_chat_template_kwargs') {
+    payload.chat_template_kwargs = { enable_thinking: false };
+  } else if (style === 'enable_thinking_false') {
+    payload.enable_thinking = false;
+  }
+  return payload;
+}
 
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;         // 12 jam
 const DEAD_TTL_MS = 24 * 60 * 60 * 1000;          // 24 jam (atau sampai Deteksi Ulang)
@@ -44,11 +81,11 @@ export const PROVIDER_CONFIGS = {
     preAuthOnList: true,
     multiUpstream: true,
     prefixCircuitBreaker: true,
-    targetVerified: 16,
+    targetVerified: 5,
     waveSize: 5,
-    maxProbeTotal: 55,
+    maxProbeTotal: 15,
     probeConcurrency: 5,
-    maxModels: 30
+    maxModels: 24
   },
   modelscope: {
     id: 'modelscope',
@@ -79,11 +116,11 @@ export const PROVIDER_CONFIGS = {
     ],
     preAuthOnList: false,
     allowUnmarkedGenerationalVision: true,
-    targetVerified: 12,
+    targetVerified: 5,
     waveSize: 4,
-    maxProbeTotal: 28,
+    maxProbeTotal: 12,
     probeConcurrency: 3,
-    maxModels: 24
+    maxModels: 20
   },
   gemini: {
     id: 'gemini',
@@ -95,11 +132,11 @@ export const PROVIDER_CONFIGS = {
     chatUrl: (apiKey, model) =>
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
     preAuthOnList: true,
-    targetVerified: 10,
+    targetVerified: 5,
     waveSize: 4,
-    maxProbeTotal: 20,
-    probeConcurrency: 2,
-    maxModels: 20
+    maxProbeTotal: 10,
+    probeConcurrency: 3,
+    maxModels: 18
   },
   openrouter: {
     id: 'openrouter',
@@ -116,11 +153,11 @@ export const PROVIDER_CONFIGS = {
     chatUrl: () => 'https://openrouter.ai/api/v1/chat/completions',
     preAuthOnList: true,
     multiUpstream: true,
-    targetVerified: 14,
-    waveSize: 5,
-    maxProbeTotal: 32,
-    probeConcurrency: 3,
-    maxModels: 26
+    targetVerified: 5,
+    waveSize: 4,
+    maxProbeTotal: 14,
+    probeConcurrency: 4,
+    maxModels: 20
   },
   groq: {
     id: 'groq',
@@ -169,11 +206,11 @@ export const PROVIDER_CONFIGS = {
       }
     ],
     preAuthOnList: true,
-    targetVerified: 10,
+    targetVerified: 5,
     waveSize: 4,
-    maxProbeTotal: 20,
-    probeConcurrency: 2,
-    maxModels: 20
+    maxProbeTotal: 10,
+    probeConcurrency: 3,
+    maxModels: 18
   },
   'glm-coding': {
     id: 'glm-coding',
@@ -189,11 +226,11 @@ export const PROVIDER_CONFIGS = {
     chatType: 'openai',
     chatUrl: () => 'https://api.z.ai/api/coding/paas/v4/chat/completions',
     preAuthOnList: true,
-    targetVerified: 10,
+    targetVerified: 5,
     waveSize: 4,
-    maxProbeTotal: 20,
-    probeConcurrency: 2,
-    maxModels: 20
+    maxProbeTotal: 10,
+    probeConcurrency: 3,
+    maxModels: 18
   },
   'glm-cn': {
     id: 'glm-cn',
@@ -223,11 +260,11 @@ export const PROVIDER_CONFIGS = {
     chatType: 'openai',
     chatUrl: () => 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions',
     preAuthOnList: true,
-    targetVerified: 12,
-    waveSize: 5,
-    maxProbeTotal: 28,
-    probeConcurrency: 3,
-    maxModels: 24
+    targetVerified: 5,
+    waveSize: 4,
+    maxProbeTotal: 12,
+    probeConcurrency: 4,
+    maxModels: 20
   },
   nvidia: {
     id: 'nvidia',
@@ -240,11 +277,11 @@ export const PROVIDER_CONFIGS = {
     chatType: 'openai',
     chatUrl: () => 'https://integrate.api.nvidia.com/v1/chat/completions',
     preAuthOnList: false,
-    targetVerified: 12,
-    waveSize: 5,
-    maxProbeTotal: 28,
-    probeConcurrency: 3,
-    maxModels: 24
+    targetVerified: 5,
+    waveSize: 4,
+    maxProbeTotal: 12,
+    probeConcurrency: 4,
+    maxModels: 20
   },
   sambanova: {
     id: 'sambanova',
@@ -275,11 +312,11 @@ export const PROVIDER_CONFIGS = {
     chatUrl: () => 'https://router.huggingface.co/v1/chat/completions',
     preAuthOnList: false,
     multiUpstream: true,
-    targetVerified: 12,
-    waveSize: 5,
-    maxProbeTotal: 30,
-    probeConcurrency: 3,
-    maxModels: 24
+    targetVerified: 5,
+    waveSize: 4,
+    maxProbeTotal: 12,
+    probeConcurrency: 4,
+    maxModels: 20
   }
 };
 
@@ -488,7 +525,7 @@ export function classifyVisionSupport(providerId, modelId, rawEntry = null, cfg 
     return 'no';
   }
   if (providerId === 'glm-global' || providerId === 'glm-coding' || providerId === 'glm-cn') {
-    if (/glm-\d+(?:\.\d+)?v/i.test(id) || /vision|multimodal|glm-[5-9]/i.test(id)) return 'name_yes';
+    if (/glm-\d+(?:\.\d+)?v/i.test(id) || /vision|multimodal/i.test(id)) return 'name_yes';
     return 'no';
   }
   if (providerId === 'alibaba') {
@@ -1210,8 +1247,18 @@ export function validateVisionProbeOutput(text, fromReasoning = false) {
 
 function buildVisionProbeRequest(cfg, apiKey, modelEntry, opts = {}) {
   const targetUrl = opts.chatUrlOverride || cfg.chatUrl(apiKey, modelEntry.id);
+  const noThinkStyle = opts.noThinkStyle !== undefined
+    ? opts.noThinkStyle
+    : resolveNoThinkStyle(cfg.id, modelEntry.id);
 
   if (cfg.chatType === 'gemini') {
+    const generationConfig = {
+      temperature: 0,
+      maxOutputTokens: 512
+    };
+    if (noThinkStyle === 'gemini_budget_zero') {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
     return {
       url: targetUrl,
       method: 'POST',
@@ -1234,10 +1281,7 @@ function buildVisionProbeRequest(cfg, apiKey, modelEntry, opts = {}) {
             ]
           }
         ],
-        generationConfig: {
-          temperature: 0,
-          maxOutputTokens: 512
-        }
+        generationConfig
       })
     };
   }
@@ -1261,12 +1305,14 @@ function buildVisionProbeRequest(cfg, apiKey, modelEntry, opts = {}) {
   };
 
   if (opts.useMaxCompletionTokens) {
-    body.max_completion_tokens = 1024;
+    body.max_completion_tokens = 512;
   } else {
-    body.max_tokens = 1024;
+    body.max_tokens = 512;
   }
   if (opts.disableThinking) {
     body.enable_thinking = false;
+  } else {
+    applyNoThinkStyleToOpenAiPayload(body, noThinkStyle);
   }
 
   return {
@@ -1280,15 +1326,19 @@ function buildVisionProbeRequest(cfg, apiKey, modelEntry, opts = {}) {
   };
 }
 
-export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs = PROBE_HARD_MAX_MS, signal = null) {
+export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs = PROBE_SINGLE_TIMEOUT_MS, signal = null) {
   if (signal?.aborted) {
     return { status: 'user_aborted', latencyMs: 0, error: 'Dibatalkan oleh pengguna' };
   }
   const started = Date.now();
-  const hardTimeout = Math.min(PROBE_HARD_MAX_MS, Math.max(5000, Number(timeoutMs) || PROBE_HARD_MAX_MS));
+  const hardTimeout = Math.min(PROBE_HARD_MAX_MS, Math.max(5000, Number(timeoutMs) || PROBE_SINGLE_TIMEOUT_MS));
+  const initialNoThinkStyle = resolveNoThinkStyle(cfg.id, modelEntry.id);
 
   let activeChatUrl = cfg.chatUrl(apiKey, modelEntry.id);
-  let req = buildVisionProbeRequest(cfg, apiKey, modelEntry, { chatUrlOverride: activeChatUrl });
+  let req = buildVisionProbeRequest(cfg, apiKey, modelEntry, {
+    chatUrlOverride: activeChatUrl,
+    noThinkStyle: initialNoThinkStyle
+  });
   let resp = await fetchJsonWithTimeout(
     req.url,
     { method: req.method, headers: req.headers, body: req.body, signal },
@@ -1299,15 +1349,27 @@ export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs 
   }
   let latencyMs = Date.now() - started;
 
-  // Retry 1x jika HTTP 400 parameter mismatch (enable_thinking / max_completion_tokens)
-  if (!resp.ok && resp.status === 400 && cfg.chatType !== 'gemini') {
-    const remainingMs = PROBE_HARD_MAX_MS - latencyMs;
-    if (remainingMs > 4000) {
+  // Retry 1x jika HTTP 400 parameter mismatch (thinkingConfig / reasoning / chat_template / enable_thinking / max_completion_tokens)
+  if (!resp.ok && resp.status === 400) {
+    const remainingMs = hardTimeout - latencyMs;
+    if (remainingMs > 3000) {
       let retryOpts = null;
-      if (/enable_thinking/i.test(resp.error || '')) {
-        retryOpts = { disableThinking: true, chatUrlOverride: activeChatUrl };
-      } else if (/max_completion_tokens|unsupported.*max_tokens/i.test(resp.error || '')) {
-        retryOpts = { useMaxCompletionTokens: true, chatUrlOverride: activeChatUrl };
+      const errText = resp.error || '';
+      if (cfg.chatType === 'gemini') {
+        if (initialNoThinkStyle !== 'none' && /thinking|budget|unknown name/i.test(errText)) {
+          retryOpts = { noThinkStyle: 'none', chatUrlOverride: activeChatUrl };
+        }
+      } else {
+        if (/max_completion_tokens|unsupported.*max_tokens/i.test(errText)) {
+          retryOpts = { useMaxCompletionTokens: true, noThinkStyle: 'none', chatUrlOverride: activeChatUrl };
+        } else if (
+          initialNoThinkStyle !== 'none' &&
+          /enable_thinking|reasoning|chat_template|thinking|extra|unrecognized|unknown|unsupported|invalid/i.test(errText)
+        ) {
+          retryOpts = { noThinkStyle: 'none', chatUrlOverride: activeChatUrl };
+        } else if (initialNoThinkStyle !== 'enable_thinking_false' && /enable_thinking/i.test(errText)) {
+          retryOpts = { noThinkStyle: 'enable_thinking_false', chatUrlOverride: activeChatUrl };
+        }
       }
       if (retryOpts) {
         const retryStarted = Date.now();
@@ -1330,12 +1392,15 @@ export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs 
     const errText = resp.error || '';
     const isPlanFallbackCandidate =
       isBillingRestrictionError(errText, resp.status) || resp.status === 404;
-    const remainingMs = PROBE_HARD_MAX_MS - latencyMs;
-    if (isPlanFallbackCandidate && remainingMs > 4000) {
+    const remainingMs = hardTimeout - latencyMs;
+    if (isPlanFallbackCandidate && remainingMs > 3000) {
       const altUrl = cfg.fallbackChatUrl(apiKey, modelEntry.id);
       if (altUrl && altUrl !== activeChatUrl) {
         const retryStarted = Date.now();
-        req = buildVisionProbeRequest(cfg, apiKey, modelEntry, { chatUrlOverride: altUrl });
+        req = buildVisionProbeRequest(cfg, apiKey, modelEntry, {
+          chatUrlOverride: altUrl,
+          noThinkStyle: initialNoThinkStyle
+        });
         const altResp = await fetchJsonWithTimeout(
           req.url,
           { method: req.method, headers: req.headers, body: req.body, signal },
@@ -1353,12 +1418,12 @@ export async function probeSingleVisionModel(cfg, apiKey, modelEntry, timeoutMs 
     }
   }
 
-  // BATAS KERAS KECEPATAN RESPON: wajib < 30 detik (tidak boleh >= 30000ms!)
-  if (resp.aborted || latencyMs >= PROBE_HARD_MAX_MS) {
+  // BATAS KERAS KECEPATAN PROBE: wajib < hardTimeout (14d untuk probe 2-bubble)
+  if (resp.aborted || latencyMs >= hardTimeout) {
     return {
       status: 'too_slow',
       errorClass: 'slow',
-      error: `Respon terlalu lambat (${formatLatencyDisplay(latencyMs)} >= 30d)`,
+      error: `Respon terlalu lambat (${formatLatencyDisplay(latencyMs)} >= ${Math.round(hardTimeout / 1000)}d)`,
       latencyMs
     };
   }
@@ -1772,7 +1837,7 @@ export async function getCachedEntry(providerId, apiKey) {
   const pid = String(providerId || '').toLowerCase();
   const cache = await storageGet(STORAGE_KEYS.VISION_MODELS_CACHE, {});
   const entry = cache[pid];
-  if (!entry || !Array.isArray(entry.models) || entry.calibrationVersion !== 4) return null;
+  if (!entry || !Array.isArray(entry.models) || entry.calibrationVersion !== CALIBRATION_VERSION) return null;
   const fp = getKeyFingerprint(apiKey);
   if (fp && entry.keyFp && entry.keyFp !== fp) return null;
 
@@ -2008,6 +2073,8 @@ export async function discoverModels(providerId, apiKey, options = {}) {
             cursor < queue.length &&
             totalProbed < maxProbeTotal
           ) {
+            // Early-stop cepat: begitu sudah ada >= 2 model cepat (<= 6d), langsung selesai!
+            if (verifiedList.filter(m => m.latencyMs <= PROBE_FAST_MS).length >= 2) break;
             const remainingBudget = maxProbeTotal - totalProbed;
             const targetBatch = Math.min(waveSize, remainingBudget);
             const waveBatch = [];
@@ -2036,7 +2103,7 @@ export async function discoverModels(providerId, apiKey, options = {}) {
                 if (isPrefixTripped(prefix)) {
                   return { status: 'skipped_circuit' };
                 }
-                const res = await probeSingleVisionModel(effectiveCfg, cleanKey, entry, PROBE_HARD_MAX_MS, options.signal);
+                const res = await probeSingleVisionModel(effectiveCfg, cleanKey, entry, PROBE_SINGLE_TIMEOUT_MS, options.signal);
                 if (usePrefixBreaker && res) {
                   const st = prefixStats.get(prefix) || { ok: 0, fail: 0 };
                   if (res.status === 'verified') st.ok++;
@@ -2174,7 +2241,7 @@ export async function discoverModels(providerId, apiKey, options = {}) {
           region: activeRegion.name || null,
           regionLabel: activeRegion.label || null,
           fetchedAt: now,
-          calibrationVersion: 4,
+          calibrationVersion: CALIBRATION_VERSION,
           probed: shouldProbe,
           strictVerified: shouldProbe,
           totalRaw: parsed.totalRaw,
@@ -2470,7 +2537,7 @@ export async function discoverAllConfiguredProviders(apiKeysMap = {}, options = 
   const failedProviders = [];
   let completed = 0;
 
-  await runPool(valid, 2, async (item) => {
+  await runPool(valid, 4, async (item) => {
     try {
       onProgress?.(`Memeriksa ${item.label} (${completed + 1}/${valid.length})...`);
       const res = await discoverModels(item.provider, item.apiKey, {
