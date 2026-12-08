@@ -1,16 +1,17 @@
-# Screen Translator Pro - Manga/Comic Translator v2.3.1
+# Screen Translator Pro - Manga/Comic Translator v2.3.2
 
 Ekstensi Chrome (Manifest V3) penerjemah manga, komik, dan teks layar bertenaga AI dengan **Zero-Hardcode Dynamic Vision Auto-Discovery (`< 30` detik)**, **Multi-Provider Auto & Round-Robin**, serta **Precision Bubble Overlay Engine** (Auto-Crop Letterbox + Anti-Leak Pixel Refiner + Whole-Word Typography).
 
-## Fitur Utama & Pembaruan (v2.3.1)
+## Fitur Utama & Pembaruan (v2.3.2)
 
-### 1. Zero-Hardcode Vision Auto-Discovery (`< 30` Detik) & Urut Tercepat
-- **0 model hardcode** di seluruh file provider (`providers/*.js`).
+### 1. Zero-Hardcode Smart Multimodal Auto-Discovery & Full-Scan Manual
+- **0 API key bawaan & 0 model hardcode** di seluruh file ekstensi (`providers/*.js`).
 - Setiap provider otomatis menarik daftar model aktif langsung dari endpoint live `/models` menggunakan API key milik pengguna.
-- **Verifikasi 2-Lapis khusus Vision (baca gambar)**:
-  1. **Filter Metadata & Modalitas Ketat**: menyaring hanya model multimodal/Vision (membuang text-only, embedding, audio/TTS/Whisper, image-gen/edit seperti `Qwen-Image-Edit`/Flux/Imagen, guard/moderation, dan model terlalu kecil).
-  2. **Live Vision Image Probe (`MANGA 42` PNG 412 byte)**: setiap kandidat diuji nyata membaca teks di dalam gambar PNG dengan batas waktu keras **`< 30` detik (`PROBE_HARD_MAX_MS = 30000`)**. Model yang menolak `image_url`, gagal membaca teks gambar, kena rate-limit, atau merespon `>= 30` detik langsung disingkirkan.
-- **Otomatis diurutkan berdasarkan kecepatan respon (`latencyMs`)**: model tercepat menempati urutan `#1` (`⚡ Xs • Vision`), lengkap dengan cache 12 jam per fingerprint API key (`chrome.storage.local`) dan health store self-healing (update EMA latency otomatis & cooldown otomatis untuk model error/rate-limit).
+- **Deteksi Pintar Berbasis Dokumentasi Resmi (Bukan Hanya Label `"vision"`/`"vl"`)**:
+  1. **Filter Metadata & Keluarga Multimodal Resmi**: menyaring seluruh model pembaca gambar termasuk yang tidak memakai label `"vision"`/`"vl"` (`Qwen-VL-OCR`/`Qwen3.5-OCR`, `Qwen3.5+`/`Qwen4`, `Nemotron-3.5-Bolt-E4B`, `Nemotron-3-Nano-Omni`, `Nemotron-Parse`, `MiniMax-M3.1-Flash`, `MiniCPM-o`, `GLM-5.3-Flash`/`GLM-5.4`, `Gemma 3/4`, `Gemini 3/4`, `Llama 4`, `DeepSeek V4.1+`, `Particle-1`) serta kandidat eksplorasi pada provider tanpa metadata modality.
+  2. **Mode Full-Scan saat klik `Deteksi Model`**: memindai seluruh kandidat tanpa berhenti dini, langsung menyimpan API key otomatis, dan menampilkan **Daftar Lengkap Model Bisa Baca Gambar** lengkap dengan kecepatan respon (`⚡ Xs`), skor presisi kotak (`IoU%`), serta klik langsung untuk memilih model (baik per-provider maupun lintas provider di mode `Auto`).
+  3. **Panel `Kelola Provider Aktif` Collapsible (Buka-Tutup)**: ringkas di mode provider tunggal maupun mode `Auto (Semua Provider Aktif)` sehingga popup tidak memanjang ke bawah.
+  4. **Live 2-Bubble Calibration Probe (`ALPHA 12` & `MANGA 42`)**: menguji nyata pembacaan teks + presisi koordinat (`IoU >= 0.65`) serta urutan koordinat (`yx`/`xy`) dengan batas respon cepat (`< 14d` saat kalibrasi) dan flag no-thinking resmi per provider.
 
 ### 2. Multi-Provider `Auto (Semua Provider Aktif)` & `Auto Round-Robin`
 - Pilih **`Auto (Semua Provider Aktif)`** untuk menggabungkan seluruh provider yang sudah diisi API key secara otomatis lintas provider.

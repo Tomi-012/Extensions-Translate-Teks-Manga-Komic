@@ -34,11 +34,16 @@ let providerEnabledToggle;
 let providerManagerDetails;
 let providerActiveBadge;
 let providerManagerList;
+let detectedModelsDetails;
+let detectedModelsTitle;
+let detectedModelsBadge;
+let detectedModelsList;
 
 let currentSettings = {};
 let apiKeys = {};
 let detectRunSeq = 0;
 let detectDebounceTimer = null;
+let autoAllManagerOpen = false;
 
 const MODEL_CHECK_DELAY_MS = 900;
 
@@ -106,6 +111,10 @@ async function init() {
   providerManagerDetails = document.getElementById('provider-manager-details');
   providerActiveBadge = document.getElementById('provider-active-badge');
   providerManagerList = document.getElementById('provider-manager-list');
+  detectedModelsDetails = document.getElementById('detected-models-details');
+  detectedModelsTitle = document.getElementById('detected-models-title');
+  detectedModelsBadge = document.getElementById('detected-models-badge');
+  detectedModelsList = document.getElementById('detected-models-list');
 
   try {
     currentSettings = await getSettings();
@@ -415,11 +424,111 @@ async function renderAutoAllPanel() {
     .join('');
 
   autoAllPanel.innerHTML = `
-    <div class="auto-all-head">
-      <span>Provider Aktif (${enabledSummaries.length}/${summaries.length})</span>
-      <span class="auto-all-sub">${verifiedCount} siap • ${totalModels} model Vision</span>
-    </div>
-    ${rowsHtml}`;
+    <details class="auto-all-details" ${autoAllManagerOpen ? 'open' : ''}>
+      <summary class="auto-all-head">
+        <span class="summary-title-row">
+          <span class="summary-chevron" aria-hidden="true">▾</span>
+          <span>Kelola Provider Aktif (${enabledSummaries.length}/${summaries.length})</span>
+        </span>
+        <span class="auto-all-sub">${verifiedCount} siap • ${totalModels} model</span>
+      </summary>
+      <div class="auto-all-rows">${rowsHtml}</div>
+    </details>`;
+  const detailsEl = autoAllPanel.querySelector('details.auto-all-details');
+  detailsEl?.addEventListener('toggle', () => {
+    autoAllManagerOpen = Boolean(detailsEl.open);
+  });
+}
+
+function hideDetectedModelsList() {
+  if (!detectedModelsDetails || !detectedModelsList) return;
+  detectedModelsDetails.style.display = 'none';
+  detectedModelsList.innerHTML = '';
+}
+
+function buildModelRowHtml(model, { selectable = false, selected = false } = {}) {
+  const latTxt = model.latencyMs ? `⚡ ${providerManager.formatLatencyDisplay(model.latencyMs)}` : '';
+  const iouPct = Number.isFinite(model.groundingIoU) && model.groundingIoU > 0
+    ? `IoU ${Math.round(model.groundingIoU * 100)}%`
+    : '';
+  const showId = model.id && model.displayName && model.displayName.toLowerCase() !== model.id.toLowerCase();
+  const classes = ['detected-model-row'];
+  if (selectable) classes.push('is-clickable');
+  if (selected) classes.push('is-selected');
+  return `
+    <div class="${classes.join(' ')}" ${selectable ? `data-select-model="${escapeHtml(model.id)}"` : ''}>
+      <div class="detected-model-left">
+        <span class="detected-model-name">${selected ? '✓ ' : ''}${escapeHtml(model.displayName || model.id)}</span>
+        ${showId ? `<span class="detected-model-id">${escapeHtml(model.id)}</span>` : ''}
+      </div>
+      <div class="detected-model-pills">
+        ${latTxt ? `<span class="model-pill-speed">${escapeHtml(latTxt)}</span>` : ''}
+        ${iouPct ? `<span class="model-pill-iou">${escapeHtml(iouPct)}</span>` : ''}
+      </div>
+    </div>`;
+}
+
+async function renderDetectedModelsForSingle(providerId, apiKey) {
+  if (!detectedModelsDetails || !detectedModelsList) return;
+  if (!apiKey || !isProviderEnabled(providerId)) {
+    hideDetectedModelsList();
+    return;
+  }
+  const cached = await providerManager.getCachedProviderEntry(providerId, apiKey);
+  const models = cached?.probed && Array.isArray(cached.models) ? cached.models : [];
+  if (models.length === 0) {
+    hideDetectedModelsList();
+    return;
+  }
+
+  const currentChoice = modelSelect?.value || getSavedModelForProvider(providerId) || 'auto';
+  if (detectedModelsTitle) detectedModelsTitle.textContent = 'Daftar Model Bisa Baca Gambar';
+  if (detectedModelsBadge) detectedModelsBadge.textContent = `${models.length} Terdeteksi`;
+  detectedModelsList.innerHTML =
+    models
+      .map(m => buildModelRowHtml(m, { selectable: true, selected: currentChoice === m.id }))
+      .join('') +
+    `<div class="detected-models-hint">Klik baris model untuk memilih langsung (klik ulang untuk kembali ke Auto).</div>`;
+  detectedModelsDetails.style.display = 'block';
+}
+
+async function renderDetectedModelsForAutoAll() {
+  if (!detectedModelsDetails || !detectedModelsList) return;
+  const enabledKeys = getEnabledApiKeysMap();
+  const entries = [];
+  let totalModels = 0;
+
+  for (const [pid, key] of Object.entries(enabledKeys)) {
+    const cached = await providerManager.getCachedProviderEntry(pid, key);
+    if (cached?.probed && Array.isArray(cached.models) && cached.models.length > 0) {
+      totalModels += cached.models.length;
+      entries.push({
+        providerId: pid,
+        label: providerManager.getProviderLabel(pid),
+        models: cached.models
+      });
+    }
+  }
+
+  if (totalModels === 0) {
+    hideDetectedModelsList();
+    return;
+  }
+
+  if (detectedModelsTitle) detectedModelsTitle.textContent = 'Semua Model Bisa Baca Gambar';
+  if (detectedModelsBadge) detectedModelsBadge.textContent = `${totalModels} Model`;
+  detectedModelsList.innerHTML = entries
+    .map(group => {
+      const rows = group.models.map(m => buildModelRowHtml(m, { selectable: false })).join('');
+      return `
+        <div class="detected-model-group-head">
+          <span>${escapeHtml(group.label)}</span>
+          <span>${group.models.length} model</span>
+        </div>
+        ${rows}`;
+    })
+    .join('');
+  detectedModelsDetails.style.display = 'block';
 }
 
 async function renderAutoAllStatus() {
@@ -427,12 +536,14 @@ async function renderAutoAllStatus() {
   const summaries = await providerManager.getConnectedProviderSummaries(enabledKeys);
   if (summaries.length === 0) {
     setModelStatus('Aktifkan minimal 1 provider yang memiliki API key untuk memakai mode Auto Semua Provider.', 'warning');
+    hideDetectedModelsList();
     return;
   }
 
   const active = summaries.filter(s => s.hasCache && s.totalModels > 0);
   if (active.length === 0) {
-    setModelStatus('Klik <strong>Deteksi Semua</strong> atau <strong>Save Settings</strong> untuk memverifikasi model Vision (<30d) di provider aktif.', 'warning');
+    setModelStatus('Klik <strong>Deteksi Semua</strong> atau <strong>Save Settings</strong> untuk memverifikasi model pembaca gambar di provider aktif.', 'warning');
+    hideDetectedModelsList();
     return;
   }
 
@@ -444,18 +555,21 @@ async function renderAutoAllStatus() {
 
   const fastTxt = fastest ? ` • tercepat ⚡ ${providerManager.formatLatencyDisplay(fastest)}` : '';
   setModelStatus(
-    `Siap! <strong>${active.length}/${summaries.length}</strong> provider aktif • <strong>${totalModels}</strong> model Vision (&lt;30d)${escapeHtml(fastTxt)}.`,
+    `Siap! <strong>${active.length}/${summaries.length}</strong> provider aktif • <strong>${totalModels}</strong> model pembaca gambar${escapeHtml(fastTxt)}.`,
     'success'
   );
+  await renderDetectedModelsForAutoAll();
 }
 
 async function renderSingleProviderStatus(providerId, apiKey) {
   if (!isProviderEnabled(providerId)) {
     setModelStatus('Provider ini sedang <strong>dimatikan</strong>. Aktifkan toggle di atas bila ingin memakainya.', 'warning');
+    hideDetectedModelsList();
     return;
   }
   if (!apiKey) {
-    setModelStatus('Masukkan API key untuk mendeteksi otomatis model Vision (<30d) yang aktif.', 'warning');
+    setModelStatus('Masukkan API key untuk mendeteksi otomatis semua model yang bisa baca gambar.', 'warning');
+    hideDetectedModelsList();
     return;
   }
 
@@ -463,20 +577,17 @@ async function renderSingleProviderStatus(providerId, apiKey) {
   if (cached && cached.models.length > 0 && cached.probed) {
     const summary = providerManager.buildSummaryText(cached);
     const age = providerManager.formatRelativeAge(cached.fetchedAt);
-    const topNames = cached.models
-      .slice(0, 3)
-      .map(m => `${m.displayName} (${providerManager.formatLatencyDisplay(m.latencyMs)})`)
-      .join(', ');
     setModelStatus(
-      `<strong>Terverifikasi:</strong> ${escapeHtml(summary)}${age ? ` • ${escapeHtml(age)}` : ''}` +
-        (topNames ? `<small>Tercepat: ${escapeHtml(topNames)}</small>` : ''),
+      `<strong>Terverifikasi:</strong> ${escapeHtml(summary)}${age ? ` • ${escapeHtml(age)}` : ''}`,
       'success'
     );
+    await renderDetectedModelsForSingle(providerId, apiKey);
   } else {
     setModelStatus(
-      'Belum diverifikasi untuk API key ini. Klik <strong>Deteksi Model</strong> atau <strong>Save Settings</strong> (uji baca gambar &lt; 30d).',
+      'Belum diverifikasi untuk API key ini. Klik <strong>Deteksi Model</strong> atau <strong>Save Settings</strong> untuk memindai seluruh model pembaca gambar.',
       'warning'
     );
+    hideDetectedModelsList();
   }
 }
 
@@ -522,6 +633,7 @@ async function triggerAutoDetectForCurrent({ force = false, silent = false } = {
         if (!silent) showToast(`Deteksi selesai: ${res.summary}`, 'success');
       } else {
         setModelStatus(escapeHtml(res.error || 'Gagal memverifikasi provider.'), 'error');
+        hideDetectedModelsList();
         if (!silent) showToast(res.error || 'Gagal mendeteksi model Vision.', 'error');
       }
       return res;
@@ -588,9 +700,10 @@ async function triggerAutoDetectForCurrent({ force = false, silent = false } = {
       if (!silent) showToast(`Berhasil! ${res.summary}`, 'success');
     } else {
       await renderModelDropdown(providerId, apiKey, 'auto');
-      setModelStatus(escapeHtml(res.error || 'Tidak ditemukan model Vision aktif (<30d).'), 'error');
+      setModelStatus(escapeHtml(res.error || 'Tidak ditemukan model pembaca gambar aktif.'), 'error');
+      hideDetectedModelsList();
       updateApiKeyStatus(
-        res.authFailed ? 'API key ditolak oleh provider.' : 'Gagal menemukan model Vision aktif.',
+        res.authFailed ? 'API key ditolak oleh provider.' : 'Gagal menemukan model pembaca gambar aktif.',
         'error'
       );
       if (!silent) showToast(res.error || 'Deteksi model gagal.', 'error');
@@ -601,6 +714,7 @@ async function triggerAutoDetectForCurrent({ force = false, silent = false } = {
     console.error('Model detection error:', error);
     if (mySeq === detectRunSeq) {
       setModelStatus(escapeHtml(error.message || 'Gagal mendeteksi model.'), 'error');
+      hideDetectedModelsList();
       updateApiKeyStatus('Koneksi ke provider gagal.', 'error');
     }
     return { ok: false, error: error.message };
@@ -644,18 +758,50 @@ function setupEventListeners() {
     }
   });
 
-  detectModelsBtn?.addEventListener('click', () => {
+  detectModelsBtn?.addEventListener('click', async () => {
     const providerId = providerSelect.value;
     if (!providerManager.isAutoAll(providerId) && !isProviderEnabled(providerId)) {
       showToast(`${providerManager.getProviderLabel(providerId)} sedang dimatikan. Aktifkan toggle terlebih dahulu.`, 'error');
       return;
     }
-    if (!providerManager.isAutoAll(providerId) && !getCurrentApiKey()) {
-      showToast('Masukkan API key terlebih dahulu.', 'error');
-      apiKeyInput?.focus();
-      return;
+    if (!providerManager.isAutoAll(providerId)) {
+      const key = getCurrentApiKey();
+      if (!key) {
+        showToast('Masukkan API key terlebih dahulu.', 'error');
+        apiKeyInput?.focus();
+        return;
+      }
+      // Auto-simpan API key saat klik Deteksi Model agar tidak hilang
+      if (apiKeys[providerId] !== key) {
+        await saveApiKey(providerId, key);
+        apiKeys[providerId] = key;
+        refreshProviderSelectLabels();
+        renderProviderManagerList();
+        updateDeleteButtonState(true);
+      }
     }
     void triggerAutoDetectForCurrent({ force: true, silent: false });
+  });
+
+  modelSelect?.addEventListener('change', () => {
+    const pid = providerSelect.value;
+    if (!providerManager.isAutoAll(pid)) {
+      void renderDetectedModelsForSingle(pid, getCurrentApiKey());
+    }
+  });
+
+  detectedModelsList?.addEventListener('click', event => {
+    const row = event.target instanceof Element ? event.target.closest('[data-select-model]') : null;
+    if (!row || !modelSelect) return;
+    const pid = providerSelect.value;
+    if (providerManager.isAutoAll(pid)) return;
+    const chosenId = row.getAttribute('data-select-model');
+    if (!chosenId) return;
+    const nextVal = modelSelect.value === chosenId ? 'auto' : chosenId;
+    if (Array.from(modelSelect.options).some(opt => opt.value === nextVal)) {
+      modelSelect.value = nextVal;
+      void renderDetectedModelsForSingle(pid, getCurrentApiKey());
+    }
   });
 
   apiKeyInput?.addEventListener('input', () => {
@@ -674,7 +820,8 @@ function setupEventListeners() {
     }
 
     updateApiKeyStatus('', '');
-    setModelStatus('Masukkan API key untuk mendeteksi otomatis model Vision (<30d) yang aktif.', 'warning');
+    setModelStatus('Masukkan API key untuk mendeteksi otomatis semua model yang bisa baca gambar.', 'warning');
+    hideDetectedModelsList();
   });
 
   saveButton?.addEventListener('click', handleSaveSettings);

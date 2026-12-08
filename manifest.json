@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Screen Translator Pro - Manga/Comic",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "description": "Translate manga, comics, and screen text using Dynamic Auto-Detected Vision AI Models & Precise Bubble Overlay",
   "permissions": [
     "storage",
