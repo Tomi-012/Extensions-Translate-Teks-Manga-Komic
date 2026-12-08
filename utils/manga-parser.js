@@ -2,55 +2,19 @@
 // Prompt Grounding VLM (box_2d skala 0-1000) & Parser Geometri Tangguh untuk Manga/Komik.
 
 export function generateMangaPrompt(targetLang) {
-  return `You are an expert manga/comic Vision OCR & localization translator analyzing a visible viewport screenshot of a manga/comic page.
+  return `Manga/comic Vision OCR & translator. Detect, localize precisely, and translate EVERY visible text in the image into natural, concise ${targetLang} (speech bubbles, double-bubble lobes separately, thought bubbles, narration boxes, SFX, signs, whispers).
 
-TASK: Detect, localize with high precision, and translate EVERY SINGLE visible piece of text in the image into ${targetLang}.
+COORDINATES:
+- "box_2d": [ymin,xmin,ymax,xmax] integers 0..1000 (Y FIRST, then X: top,left,bottom,right; ymin<ymax, xmin<xmax).
+- Tightly enclose ALL characters of each text block strictly INSIDE the bubble border without covering outside artwork. Never merge separate bubbles.
 
-DETECT ALL TEXT TYPES (DO NOT SKIP OR MERGE SEPARATE BUBBLES):
-- Speech bubbles (round, oval, spiked, cloud, double/joined bubbles -> separate entry for each lobe/dialogue)
-- Thought bubbles
-- Rectangular narration / caption boxes
-- Sound effects / SFX (stylized text over art)
-- Small side-text, whispers, signs, headers, titles, writing on objects
-
-COORDINATE SYSTEM — CRITICAL (0 to 1000 integer scale):
-- Use "box_2d": [ymin, xmin, ymax, xmax] (Y FIRST, then X! Top-to-bottom first, left-to-right second) where every coordinate is an INTEGER from 0 to 1000.
-  - 0 = top / left edge of the image.
-  - 1000 = bottom / right edge of the image.
-  - ymin < ymax and xmin < xmax.
-- Precision rules for "box_2d":
-  - Tightly enclose the ACTUAL TEXT inside the bubble/box (stay strictly INSIDE the black bubble outline, never cover character art outside the bubble).
-  - Include EVERY character/line of that bubble's text so no original letters stick out.
-  - For short text (e.g. "Yes!"), return a compact box matching the text inside its bubble.
-  - Double-check top, bottom, left, right boundaries visually before outputting.
-
-TRANSLATION RULES:
-- Translate naturally and idiomatically into ${targetLang} like a professional manga scanlator.
-- Keep wording concise and punchy so it fits comfortably inside the original bubble.
-- Preserve speaker emotion, tone, honorific feel, and emphasis.
-- For SFX, translate to natural ${targetLang} comic onomatopoeia.
-
-OUTPUT FORMAT:
-Return ONLY a valid compact JSON array. Start with [ and end with ]. No markdown, no code fences, no explanation.
-If there is truly no visible text in the image, return [].
-
-[
-  {
-    "box_2d": [120, 480, 265, 620],
-    "shape": "bubble",
-    "align": "center",
-    "orientation": "vertical",
-    "font_scale": 1.0,
-    "original": "original text",
-    "translation": "natural ${targetLang} translation"
-  }
-]
-
-Allowed values:
-- shape: "bubble" | "thought" | "box" | "sfx" | "floating"
-- align: "center" | "left" | "right"
-- orientation: "vertical" | "horizontal"
-- font_scale: relative text size compared to normal dialogue (0.6 = tiny whisper, 1.0 = normal dialogue, 1.5 = loud shout/title)`;
+OUTPUT:
+Return ONLY a single-line minified JSON array (start with [, end with ], no markdown/spaces/newlines). Return [] if no visible text.
+Schema per item: {"box_2d":[ymin,xmin,ymax,xmax],"original":"src","translation":"${targetLang}"}
+Include optional keys ONLY when non-default:
+- "shape": "thought"|"box"|"sfx"|"floating" (omit for normal "bubble")
+- "align": "left"|"right" (omit for "center")
+- "font_scale": number (omit for 1.0; use 0.6 whisper, 1.5 shout/title)`;
 }
 
 export function generateRecoveryMangaPrompt(targetLang) {

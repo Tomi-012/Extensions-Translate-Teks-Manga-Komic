@@ -170,6 +170,7 @@
       } else {
         el.style.removeProperty('visibility');
         el.style.removeProperty('opacity');
+        el.style.removeProperty('display');
       }
     }
 

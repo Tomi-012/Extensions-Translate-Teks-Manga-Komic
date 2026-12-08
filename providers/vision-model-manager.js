@@ -1589,7 +1589,7 @@ export async function clearProviderCache(providerId = null) {
 function computeEffectiveScore(model, rawLat) {
   const lat = Number.isFinite(rawLat) && rawLat > 0 ? rawLat : PROBE_HARD_MAX_MS;
   const iou = Number.isFinite(model?.groundingIoU) && model.groundingIoU > 0.1 ? model.groundingIoU : 0.75;
-  return lat / (iou * iou * iou * iou);
+  return lat / (iou * iou);
 }
 
 export function sortModelsByLatencyAsc(models, statsMap = null) {
@@ -2556,9 +2556,61 @@ export async function resolveMultiProviderCandidates(apiKeysMap = {}, options = 
   const isRoundRobin = mode === 'auto_round_robin' || mode === 'round_robin';
   const shouldProbe = options.probe !== false;
 
-  await Promise.allSettled(
-    valid.map(item => ensureModels(item.provider, item.apiKey, { probe: shouldProbe, signal: options.signal }))
-  );
+  // Fast-First Cache: jika sudah ada >= 1 provider aktif tercache, langsung pakai (0ms tunggu!)
+  // dan panaskan sisa provider yang belum tercache di background.
+  const cachedItems = [];
+  const uncachedItems = [];
+  for (const item of valid) {
+    const c = await getCachedEntry(item.provider, item.apiKey);
+    if (c && Array.isArray(c.models) && c.models.length > 0 && c.probed) {
+      cachedItems.push(item);
+    } else {
+      uncachedItems.push(item);
+    }
+  }
+
+  if (cachedItems.length > 0) {
+    if (uncachedItems.length > 0) {
+      for (const u of uncachedItems) {
+        void ensureModels(u.provider, u.apiKey, { probe: shouldProbe }).catch(() => {});
+      }
+    }
+  } else {
+    // Cold-start: jalankan paralel dan lanjut begitu 2 provider cepat lolos (atau 1 lolos + 2.5d grace)
+    await new Promise(resolve => {
+      let finished = 0;
+      let okCount = 0;
+      let resolved = false;
+      let graceTimer = null;
+      const done = () => {
+        if (resolved) return;
+        resolved = true;
+        if (graceTimer) clearTimeout(graceTimer);
+        resolve();
+      };
+      if (options.signal) {
+        options.signal.addEventListener('abort', done, { once: true });
+      }
+      for (const item of valid) {
+        ensureModels(item.provider, item.apiKey, { probe: shouldProbe, signal: options.signal })
+          .then(res => {
+            if (res && res.ok && Array.isArray(res.models) && res.models.length > 0) {
+              okCount++;
+              if (okCount >= 2) {
+                done();
+              } else if (okCount === 1 && !graceTimer) {
+                graceTimer = setTimeout(done, 2500);
+              }
+            }
+          })
+          .catch(() => {})
+          .finally(() => {
+            finished++;
+            if (finished >= valid.length) done();
+          });
+      }
+    });
+  }
   if (options.signal?.aborted) {
     const abortErr = new Error('Terjemahan dihentikan oleh pengguna.');
     abortErr.name = 'UserAbortError';

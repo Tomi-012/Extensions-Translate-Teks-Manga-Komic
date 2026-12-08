@@ -17,10 +17,8 @@ import { detectLetterboxCrop, remapBlocksFromCrop } from './utils/manga-cropper.
 const log = (...args) => console.log('[Background]', ...args);
 const logError = (...args) => console.error('[Background]', ...args);
 
-const OCR_MAX_IMAGE_DIMENSION = 2048;
-const OCR_MAX_PNG_BYTES = 2.2 * 1024 * 1024;
-const OCR_MAX_IMAGE_BYTES = 3.5 * 1024 * 1024;
-const OCR_JPEG_QUALITY = 0.95;
+const OCR_MAX_IMAGE_DIMENSION = 1440;
+const OCR_JPEG_QUALITY = 0.88;
 
 // In-memory cache of recent screenshot translations
 const OCR_RESULT_CACHE = new Map();
@@ -532,14 +530,6 @@ async function optimizeScreenshotForOcr(dataUrl) {
     }
 
     const longestSide = Math.max(sw, sh);
-    const shouldResize = longestSide > OCR_MAX_IMAGE_DIMENSION;
-    const shouldCompress = originalBlob.size > OCR_MAX_PNG_BYTES;
-
-    if (!cropNorm.cropped && !shouldResize && !shouldCompress) {
-      imageBitmap.close?.();
-      return { dataUrl, bitmapWidth: origW, bitmapHeight: origH, cropNorm };
-    }
-
     const scale = Math.min(1, OCR_MAX_IMAGE_DIMENSION / longestSide);
     const targetWidth = Math.max(1, Math.round(sw * scale));
     const targetHeight = Math.max(1, Math.round(sh * scale));
@@ -556,15 +546,14 @@ async function optimizeScreenshotForOcr(dataUrl) {
     context.drawImage(imageBitmap, sx, sy, sw, sh, 0, 0, targetWidth, targetHeight);
     imageBitmap.close?.();
 
-    let optimizedBlob = await canvas.convertToBlob({ type: 'image/png' });
-    if (!optimizedBlob || optimizedBlob.size > OCR_MAX_IMAGE_BYTES) {
-      optimizedBlob = await canvas.convertToBlob({
-        type: 'image/jpeg',
-        quality: OCR_JPEG_QUALITY
-      });
-    }
+    // Langsung JPEG 88% di <=1440px: 5-6x lebih kecil dari PNG 2MB, upload & proses Vision AI jauh lebih cepat
+    // sementara garis hitam & latar putih bubble tetap sangat tajam untuk bubble-refiner.
+    const optimizedBlob = await canvas.convertToBlob({
+      type: 'image/jpeg',
+      quality: OCR_JPEG_QUALITY
+    });
 
-    if (!optimizedBlob || (!cropNorm.cropped && !shouldResize && optimizedBlob.size >= originalBlob.size)) {
+    if (!optimizedBlob) {
       return { dataUrl, bitmapWidth: origW, bitmapHeight: origH, cropNorm: defaultCrop };
     }
 
