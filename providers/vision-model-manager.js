@@ -12,7 +12,7 @@ export const PROBE_FAST_MS = 6000;          // <= 6d: sangat cepat (⚡)
 export const PROBE_TARGET_MAX_MS = 12000;   // 6-12d: standar bagus (✓)
 export const PROBE_SINGLE_TIMEOUT_MS = 14000; // Batas keras probe 2-bubble: tolak model >14d saat kalibrasi
 export const PROBE_HARD_MAX_MS = 25000;     // Batas keras respon penuh: wajib < 25 detik
-const CALIBRATION_VERSION = 6;
+const CALIBRATION_VERSION = 7;
 
 export function resolveNoThinkStyle(providerId, modelId) {
   const pid = String(providerId || '').toLowerCase();
@@ -201,11 +201,12 @@ export const PROVIDER_CONFIGS = {
       }
     ],
     preAuthOnList: false,
+    multiUpstream: true,
     allowUnmarkedGenerationalVision: true,
     targetVerified: 5,
     waveSize: 4,
     maxProbeTotal: 12,
-    probeConcurrency: 3,
+    probeConcurrency: 4,
     maxModels: 20
   },
   gemini: {
@@ -620,6 +621,11 @@ export function classifyVisionSupport(providerId, modelId, rawEntry = null, cfg 
     }
     return 'no';
   }
+  if (providerId === 'modelscope') {
+    if (/qwen(?:3\.[5-9]|[4-9])/.test(id)) {
+      return 'name_yes';
+    }
+  }
   if (providerId === 'groq') {
     if (/llama-4|vision|llava|vl\b|qwen(?:3\.[5-9]|[4-9])|gemma-[3-9]/.test(id)) return 'name_yes';
     return 'no';
@@ -638,10 +644,10 @@ export function classifyVisionSupport(providerId, modelId, rawEntry = null, cfg 
     return 'name_yes';
   }
 
-  // Model generasi baru yang sering native multimodal tanpa suffix -VL (mis. Qwen3.5+, Qwen4, Intern-S1/S2, Step-3.5+, GLM-5+, Kimi-K2.5+/K3, DeepSeek-V4+)
+  // Model generasi baru yang sering native multimodal tanpa suffix -VL (mis. Qwen3.5+, Qwen4, Intern-S1/S2, Step-3.5+, Kimi-K2.5+/K3)
   if (
     cfg?.allowUnmarkedGenerationalVision &&
-    /(?:qwen(?:3\.[5-9]|[4-9])|intern-s[1-9]|step-[3-9]|glm-[5-9]|kimi-k(?:2\.5|[3-9])|minimax-m[3-9]|nex-n[2-9])/i.test(
+    /(?:qwen(?:3\.[5-9]|[4-9])|intern-s[1-9]|step-[3-9]|kimi-k(?:2\.5|[3-9])|minimax-m[3-9]|nex-n[2-9])/i.test(
       id
     )
   ) {
@@ -699,6 +705,10 @@ export function shouldExcludeModel(providerId, modelId, rawEntry = null) {
   }
 
   if (providerId === 'openrouter' && /:(?:batch|online|nitro|floor|exacto|extended)$/i.test(id)) {
+    return true;
+  }
+
+  if (providerId === 'modelscope' && /^(?:qwen-ambassador|early-access)\//i.test(id)) {
     return true;
   }
 
@@ -858,6 +868,11 @@ function computeProbePriorityScore(providerId, entry, rawEntry = null) {
   if (providerId === '9router') {
     if (!entry.id.includes('/')) score -= 30;
     if (/-(?:medium|high)$/i.test(id)) score -= 4;
+  }
+
+  // ModelScope: utamakan namespace publik resmi Qwen/* agar langsung diuji di Gelombang 1
+  if (providerId === 'modelscope') {
+    if (/^qwen\//i.test(id)) score += 18;
   }
 
   return Math.round(score * 10) / 10;
@@ -1025,7 +1040,8 @@ export function extractErrorText(resultData, status) {
     const code = err.code ? ` (code: ${err.code})` : '';
     return `${err.message || err.msg || err.type || 'API error'}${code}`;
   }
-  return String(resultData.message || resultData.msg || resultData.detail || `HTTP ${status || 0}`);
+  const baseMsg = String(resultData.message || resultData.msg || resultData.detail || `HTTP ${status || 0}`);
+  return resultData.msgCode ? `${baseMsg} (msgCode: ${resultData.msgCode})` : baseMsg;
 }
 
 export function isBillingRestrictionError(message, statusCode) {
@@ -1070,6 +1086,15 @@ export function classifyError(message, statusCode = 0) {
       return 'dead';
     }
     return 'transient';
+  }
+
+  // 0. Model-specific 401/403 (mis. ModelScope upstream backend token expired A0211 / invalid_model) -> dead model, BUKAN API key user salah!
+  if (
+    /invalid_model|model_not_found|model.*not found|does not exist|does not have access to this model|has no provider supported|msgcode:\s*a0211/i.test(
+      msg
+    )
+  ) {
+    return 'dead';
   }
 
   // 1. Auth error
@@ -1193,21 +1218,25 @@ function extractProbeMeta(chatType, data) {
     return { text: '', fromReasoning: false };
   }
 
-  const msg = data?.choices?.[0]?.message || {};
-  if (typeof msg.content === 'string' && msg.content.trim()) {
-    return { text: msg.content.trim(), fromReasoning: false };
-  }
-  if (Array.isArray(msg.content)) {
-    const joined = msg.content.map(p => p?.text || '').join('').trim();
-    if (joined) return { text: joined, fromReasoning: false };
-  }
-  if (typeof msg.reasoning_content === 'string' && msg.reasoning_content.trim()) {
-    return { text: msg.reasoning_content.trim(), fromReasoning: true };
-  }
-  if (typeof msg.reasoning === 'string' && msg.reasoning.trim()) {
-    return { text: msg.reasoning.trim(), fromReasoning: true };
-  }
-  return { text: '', fromReasoning: false };
+  const choice = data?.choices?.[0] || {};
+  const extractFromObj = (obj) => {
+    if (!obj || typeof obj !== 'object') return null;
+    if (typeof obj.content === 'string' && obj.content.trim()) {
+      return { text: obj.content.trim(), fromReasoning: false };
+    }
+    if (Array.isArray(obj.content)) {
+      const joined = obj.content.map(p => p?.text || '').join('').trim();
+      if (joined) return { text: joined, fromReasoning: false };
+    }
+    if (typeof obj.reasoning_content === 'string' && obj.reasoning_content.trim()) {
+      return { text: obj.reasoning_content.trim(), fromReasoning: true };
+    }
+    if (typeof obj.reasoning === 'string' && obj.reasoning.trim()) {
+      return { text: obj.reasoning.trim(), fromReasoning: true };
+    }
+    return null;
+  };
+  return extractFromObj(choice.message) || extractFromObj(choice.delta) || { text: '', fromReasoning: false };
 }
 
 /**
@@ -2002,6 +2031,7 @@ export async function discoverModels(providerId, apiKey, options = {}) {
         : [{ name: null, label: null, modelsUrl: cfg.modelsUrl, extraModelsUrl: cfg.extraModelsUrl, chatUrl: cfg.chatUrl }];
 
       let lastFailureResult = null;
+      let anyRegionAuthenticated = false;
 
       for (let regionIdx = 0; regionIdx < regionList.length; regionIdx++) {
         const activeRegion = regionList[regionIdx];
@@ -2213,18 +2243,23 @@ export async function discoverModels(providerId, apiKey, options = {}) {
             const waveVerified = probeResults.filter(r => r && r.status === 'verified').length;
             const waveNonAuth = probeResults.filter(r => r && r.status !== 'auth_failed' && r.status !== 'skipped_circuit').length;
             const firstAuthFail = probeResults.find(r => r && r.status === 'auth_failed');
+            if (waveNonAuth > 0) {
+              anyRegionAuthenticated = true;
+            }
 
             if (firstAuthFail) {
               const shouldAbortAuth = effectiveCfg.multiUpstream
                 ? !effectiveCfg.preAuthOnList && verifiedList.length === 0 && waveVerified === 0 && waveNonAuth === 0
                 : verifiedList.length === 0 && waveVerified === 0 && waveNonAuth === 0;
               if (shouldAbortAuth) {
-                lastFailureResult = {
-                  ok: false,
-                  authFailed: true,
-                  error: formatAuthErrorMessage(pid, cleanKey, firstAuthFail.error),
-                  models: []
-                };
+                if (!anyRegionAuthenticated || !lastFailureResult) {
+                  lastFailureResult = {
+                    ok: false,
+                    authFailed: true,
+                    error: formatAuthErrorMessage(pid, cleanKey, firstAuthFail.error),
+                    models: []
+                  };
+                }
                 regionAuthRejected = true;
                 break;
               }
