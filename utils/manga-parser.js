@@ -3,38 +3,22 @@
 
 export function generateMangaPrompt(targetLang) {
   return `Manga/comic Vision OCR & translator. Detect, localize precisely, and translate EVERY visible text in the image into natural, concise ${targetLang} (speech bubbles, double-bubble lobes separately, thought bubbles, narration boxes, SFX, signs, whispers).
-
-COORDINATES:
-- "box_2d": [ymin,xmin,ymax,xmax] integers 0..1000 (Y FIRST, then X: top,left,bottom,right; ymin<ymax, xmin<xmax).
-- Tightly enclose ALL characters of each text block strictly INSIDE the bubble border without covering outside artwork. Never merge separate bubbles.
-
-OUTPUT:
-Return ONLY a single-line minified JSON array (start with [, end with ], no markdown/spaces/newlines). Return [] if no visible text.
-Schema per item: {"box_2d":[ymin,xmin,ymax,xmax],"original":"src","translation":"${targetLang}"}
-Include optional keys ONLY when non-default:
-- "shape": "thought"|"box"|"sfx"|"floating" (omit for normal "bubble")
-- "align": "left"|"right" (omit for "center")
-- "font_scale": number (omit for 1.0; use 0.6 whisper, 1.5 shout/title)`;
+Return ONLY a single-line minified JSON array (no markdown/newlines), or [] if no text.
+Schema per item: {"box_2d":[ymin,xmin,ymax,xmax],"translation":"${targetLang}"}
+Rules:
+- "box_2d": [ymin,xmin,ymax,xmax] integers 0..1000 (Y first: top,left,bottom,right; ymin<ymax, xmin<xmax), tightly enclosing text INSIDE each bubble border. Never merge separate bubbles.
+- Do NOT include original source text; output ONLY the translated text in "translation".
+- Optional keys ONLY when non-default: "shape":"thought"|"box"|"sfx"|"floating", "align":"left"|"right", "font_scale":number (0.6 whisper, 1.5 shout).`;
 }
 
 export function generateRecoveryMangaPrompt(targetLang) {
   return `OCR and translate ALL visible text in this manga/comic image into ${targetLang}.
-Return ONLY a valid JSON array starting with [ and ending with ]. No markdown.
-
-Each item format:
-{
-  "box_2d": [ymin, xmin, ymax, xmax],
-  "shape": "bubble",
-  "orientation": "horizontal",
-  "original": "original text",
-  "translation": "translated text"
-}
-
+Return ONLY a valid minified JSON array starting with [ and ending with ]. No markdown.
+Item format: {"box_2d":[ymin,xmin,ymax,xmax],"translation":"translated text"}
 Rules:
-- box_2d uses integer coordinates 0..1000: [ymin, xmin, ymax, xmax] (0=top/left, 1000=bottom/right).
-- Tightly enclose the text inside each bubble without crossing the bubble border.
-- Return EVERY visible text bubble/caption/SFX as a separate object.
-- If no text exists, return [].`;
+- box_2d uses integers 0..1000: [ymin,xmin,ymax,xmax] (0=top/left, 1000=bottom/right).
+- Tightly enclose text inside each bubble without crossing borders.
+- Return EVERY visible text bubble/caption/SFX as a separate object, or [] if none.`;
 }
 
 export function cleanModelOutput(text) {
@@ -308,7 +292,7 @@ function detectBatchCoordScale(items) {
 
   for (const item of items) {
     if (!item || typeof item !== 'object') continue;
-    const b2d = getFirstDefinedValue(item, ['box_2d', 'bbox_2d', 'box2d', 'region.box_2d', 'region.bbox_2d']);
+    const b2d = getFirstDefinedValue(item, ['b', 'box_2d', 'bbox_2d', 'box2d', 'region.b', 'region.box_2d', 'region.bbox_2d']);
     if (Array.isArray(b2d) && b2d.length >= 4) {
       hasBox2d = true;
       for (let i = 0; i < 4; i++) {
@@ -337,8 +321,8 @@ function detectBatchCoordScale(items) {
 }
 
 export function resolveGeometry(item, batchScale = null, coordOrder = 'yx') {
-  // 1. Prioritas utama: box_2d = [ymin, xmin, ymax, xmax] (standar grounding 0..1000), atau [xmin, ymin, xmax, ymax] jika coordOrder === 'xy'
-  const rawBox2d = getFirstDefinedValue(item, ['box_2d', 'bbox_2d', 'box2d', 'region.box_2d', 'region.bbox_2d', 'region.box2d']);
+  // 1. Prioritas utama: b / box_2d = [ymin, xmin, ymax, xmax] (standar grounding 0..1000), atau [xmin, ymin, xmax, ymax] jika coordOrder === 'xy'
+  const rawBox2d = getFirstDefinedValue(item, ['b', 'box_2d', 'bbox_2d', 'box2d', 'region.b', 'region.box_2d', 'region.bbox_2d', 'region.box2d']);
   if (Array.isArray(rawBox2d) && rawBox2d.length >= 4) {
     const vals = rawBox2d.slice(0, 4).map(coerceNumber);
     if (!vals.some(v => v === null)) {
@@ -536,7 +520,7 @@ export function parseMangaOutput(text, options = {}) {
       .filter(item => item && typeof item === 'object')
       .map(item => {
         const translation = getFirstTextValue(item, [
-          'translation', 'translation.text', 'translated', 'translated.text',
+          't', 'translation', 'translation.text', 'translated', 'translated.text',
           'translated_text', 'translatedText', 'target', 'target_text',
           'result', 'output', 'output.text', 'content', 'content.text',
           'message', 'value', 'text'
@@ -547,16 +531,16 @@ export function parseMangaOutput(text, options = {}) {
         if (!geometry) return null;
 
         const original = getFirstTextValue(item, [
-          'original', 'original.text', 'source', 'source_text', 'sourceText',
+          'o', 'original', 'original.text', 'source', 'source_text', 'sourceText',
           'original_text', 'originalText', 'detected_text', 'detectedText',
-          'ocr', 'ocr_text', 'content.original', 'text'
+          'ocr', 'ocr_text', 'content.original'
         ]);
 
         const shape = normalizeShape(
-          getFirstDefinedValue(item, ['shape', 'kind', 'type', 'bubbleType', 'regionType'])
+          getFirstDefinedValue(item, ['s', 'shape', 'kind', 'type', 'bubbleType', 'regionType'])
         );
         const align = normalizeAlign(
-          getFirstDefinedValue(item, ['align', 'alignment', 'text_align', 'textAlign'])
+          getFirstDefinedValue(item, ['a', 'align', 'alignment', 'text_align', 'textAlign'])
         );
         const orientation = normalizeOrientation(
           getFirstDefinedValue(item, ['orientation', 'direction', 'writing_mode']),
@@ -574,7 +558,7 @@ export function parseMangaOutput(text, options = {}) {
           40
         );
         const parsedFontScale = coerceNumber(
-          getFirstDefinedValue(item, ['font_scale', 'fontScale', 'text_scale', 'scale'])
+          getFirstDefinedValue(item, ['f', 'font_scale', 'fontScale', 'text_scale', 'scale'])
         );
 
         return {
@@ -602,4 +586,19 @@ export function parseMangaOutput(text, options = {}) {
   } catch {
     return { blocks: [], wasTruncated: true, rawCount: 0 };
   }
+}
+
+/**
+ * Parser inkremental untuk Streaming SSE:
+ * Mengambil seluruh objek JSON `{...}` yang sudah lengkap dari teks parsial sehingga
+ * bubble dapat langsung di-render bertahap tanpa menunggu seluruh halaman selesai.
+ */
+export function parseStreamingMangaBlocks(partialText, options = {}) {
+  if (!partialText || typeof partialText !== 'string' || !partialText.includes('}')) {
+    return [];
+  }
+  const repaired = repairTruncatedJsonArray(partialText);
+  if (!Array.isArray(repaired) || repaired.length === 0) return [];
+  const res = parseMangaOutput(JSON.stringify(repaired), options);
+  return res.blocks || [];
 }

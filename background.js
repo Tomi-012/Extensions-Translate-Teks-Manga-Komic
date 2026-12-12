@@ -9,6 +9,7 @@ import {
   generateMangaPrompt,
   generateRecoveryMangaPrompt,
   parseMangaOutput,
+  parseStreamingMangaBlocks,
   looksLikeNoTextResponse
 } from './utils/manga-parser.js';
 import { refineBlocksFromDataUrl } from './utils/bubble-refiner.js';
@@ -17,8 +18,8 @@ import { detectLetterboxCrop, remapBlocksFromCrop } from './utils/manga-cropper.
 const log = (...args) => console.log('[Background]', ...args);
 const logError = (...args) => console.error('[Background]', ...args);
 
-const OCR_MAX_IMAGE_DIMENSION = 1440;
-const OCR_JPEG_QUALITY = 0.88;
+const OCR_MAX_IMAGE_DIMENSION = 1088;
+const OCR_JPEG_QUALITY = 0.80;
 
 // In-memory cache of recent screenshot translations
 const OCR_RESULT_CACHE = new Map();
@@ -102,7 +103,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     const { key, controller } = registerRequestController(data?.requestId, senderTabId);
     respondWith(sendResponse, async () => {
       try {
-        return await processTranslation(data, controller.signal);
+        return await processTranslation(data, controller.signal, senderTabId);
       } finally {
         releaseRequestController(key);
       }
@@ -168,7 +169,7 @@ async function captureScreen() {
       })
     });
 
-    const screenshot = await chrome.tabs.captureVisibleTab(null, { format: 'png' });
+    const screenshot = await chrome.tabs.captureVisibleTab(null, { format: 'jpeg', quality: 92 });
     const optimized = await optimizeScreenshotForOcr(screenshot);
 
     // Kalibrasi dimensi render CSS aktual dari bitmap hasil captureVisibleTab:
@@ -273,10 +274,45 @@ function hasUsableGeometry(blocks) {
 
 // --- Core Manga Vision Translation Pipeline ---
 
-async function processTranslation(data, signal = null) {
+async function processTranslation(data, signal = null, senderTabId = null) {
   if (signal?.aborted) throw createUserAbortError();
-  const { screenshot, targetLang, provider: requestedProvider, model: requestedModel } = data;
+  const { screenshot, targetLang, provider: requestedProvider, model: requestedModel, requestId } = data;
   if (!screenshot || !screenshot.image) throw new Error('No screenshot');
+
+  // Helper Streaming SSE: kirim bubble bertahap ke tab aktif begitu objek JSON selesai diterima
+  const createPartialEmitter = (defaultCoordOrder = 'yx') => {
+    if (!senderTabId || !requestId) return null;
+    let lastCount = 0;
+    let lastEmitMs = 0;
+    let emitSeq = 0;
+    let inFlight = false;
+    return (partialText, meta = null) => {
+      if (signal?.aborted || inFlight) return;
+      const now = Date.now();
+      if (now - lastEmitMs < 180) return;
+      const coordOrder = meta?.coordOrder || defaultCoordOrder || 'yx';
+      const blocks = parseStreamingMangaBlocks(partialText, { coordOrder });
+      if (blocks.length <= lastCount || !hasUsableGeometry(blocks)) return;
+      lastCount = blocks.length;
+      lastEmitMs = now;
+      const mySeq = ++emitSeq;
+      inFlight = true;
+      refineBlocksFromDataUrl(blocks, screenshot.image)
+        .then(refinedOnCrop => {
+          if (signal?.aborted || mySeq !== emitSeq) return;
+          const refinedBlocks = remapBlocksFromCrop(refinedOnCrop, screenshot.cropNorm);
+          chrome.tabs.sendMessage(senderTabId, {
+            action: 'streamBubbles',
+            requestId,
+            data: { textBlocks: refinedBlocks, viewport: screenshot.viewport }
+          }).catch(() => {});
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false;
+        });
+    };
+  };
 
   const settings = await getSettings();
   const disabledProviders = Array.isArray(settings.disabledProviders) ? settings.disabledProviders : [];
@@ -316,12 +352,13 @@ async function processTranslation(data, signal = null) {
     for (let index = 0; index < promptAttempts.length; index++) {
       if (signal?.aborted) throw createUserAbortError();
       try {
+        const onPartialText = index === 0 ? createPartialEmitter('yx') : null;
         const res = await providerManager.visionAutoAll(
           screenshot.image,
           promptAttempts[index],
           enabledApiKeys,
           modelId,
-          { signal }
+          { signal, onPartialText }
         );
         if (signal?.aborted) throw createUserAbortError();
         const parseMeta = parseMangaOutput(res.content, { coordOrder: res.coordOrder || 'yx' });
@@ -408,13 +445,16 @@ async function processTranslation(data, signal = null) {
     try {
       for (let index = 0; index < promptAttempts.length; index++) {
         if (signal?.aborted) throw createUserAbortError();
+        const cachedEntryPre = await providerManager.getCachedProviderEntry(currentProvider, currentKey).catch(() => null);
+        const matchedModelPre = cachedEntryPre?.models?.find(m => m.id === currentModel) || cachedEntryPre?.models?.[0];
+        const onPartialText = index === 0 ? createPartialEmitter(matchedModelPre?.coordOrder || 'yx') : null;
         const rawContent = await providerManager.vision(
           currentProvider,
           screenshot.image,
           promptAttempts[index],
           currentKey,
           currentModel,
-          { signal }
+          { signal, onPartialText }
         );
         if (signal?.aborted) throw createUserAbortError();
 

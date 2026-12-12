@@ -165,6 +165,10 @@ export async function vision(providerId, imageBase64, prompt, apiKey, modelId = 
   }
 }
 
+const HEDGE_DELAY_MS = 4500;
+const ADAPTIVE_PRIMARY_TIMEOUT_MS = 14000;
+const ADAPTIVE_FINAL_TIMEOUT_MS = 22000;
+
 export async function visionAutoAll(imageBase64, prompt, apiKeysMap = {}, mode = 'auto', options = {}) {
   const signal = options?.signal || null;
   if (signal?.aborted) throw createUserAbortError();
@@ -176,13 +180,180 @@ export async function visionAutoAll(imageBase64, prompt, apiKeysMap = {}, mode =
     signal
   });
 
+  if (!Array.isArray(candidates) || candidates.length === 0) {
+    throw new Error('Tidak ada model Vision aktif dari provider yang diaktifkan.');
+  }
+
   const messages = buildVisionMessages(imageBase64, prompt);
   const skippedProviders = new Set();
+  const attemptedKeys = new Set();
   let lastError = null;
 
-  for (const item of candidates) {
+  const candidateKey = (c) => `${c.provider}:${c.model}`;
+
+  // Smart Hedged Request (Auto Mode):
+  // Kandidat #1 (model tercepat dari hasil auto-detect / giliran Round-Robin) SELALU jalan duluan di t = 0ms.
+  // Hanya jika kandidat #1 belum merespons/belum mulai streaming setelah 4.5 detik, kita tembak 1 kandidat
+  // cadangan tercepat dari provider berbeda (bukan ModelScope agar hemat Magicubes); pemenang pertama
+  // langsung dipakai dan request lambat langsung dibatalkan.
+  const primary = candidates[0];
+  const hedgeCandidate = candidates.slice(1).find(
+    c => c.provider !== primary.provider && c.provider !== 'modelscope'
+  );
+
+  if (primary && hedgeCandidate) {
+    attemptedKeys.add(candidateKey(primary));
+    const runRaceCandidate = (item, externalSig, onTokenSignal, timeoutMs) => {
+      const localCtrl = new AbortController();
+      const onExt = () => localCtrl.abort();
+      if (externalSig) {
+        if (externalSig.aborted) localCtrl.abort();
+        else externalSig.addEventListener('abort', onExt, { once: true });
+      }
+      const started = Date.now();
+      const promise = executeDirectModelRequest(
+        item.provider,
+        item.apiKey,
+        item.model,
+        messages,
+        'vision',
+        {
+          ...options,
+          signal: localCtrl.signal,
+          timeoutMs,
+          chatUrlOverride: item.resolvedChatUrl || undefined,
+          onPartialText: typeof options.onPartialText === 'function'
+            ? (partial) => {
+                onTokenSignal?.(partial);
+              }
+            : (partial) => {
+                onTokenSignal?.(partial);
+              }
+        }
+      ).then(async (content) => {
+        if (!content || !content.trim()) throw new Error('Empty response');
+        const elapsed = Date.now() - started;
+        await reportModelSuccess(item.provider, item.apiKey, item.model, elapsed);
+        return {
+          content,
+          provider: item.provider,
+          model: item.model,
+          latencyMs: elapsed,
+          coordOrder: item.coordOrder || 'yx',
+          groundingIoU: item.groundingIoU || 1.0
+        };
+      }).finally(() => {
+        if (externalSig) externalSig.removeEventListener('abort', onExt);
+      });
+      return { ctrl: localCtrl, promise };
+    };
+
+    try {
+      const winner = await new Promise((resolve, reject) => {
+        let settled = false;
+        let primaryHasStreamed = false;
+        let streamOwner = null;
+        let hedgeStarted = false;
+        let hedgeCtrl = null;
+        let pendingFailures = 0;
+        let expectedTasks = 1;
+        let firstErr = null;
+        let hedgeTimer = null;
+
+        const finishSuccess = (res, loserCtrl) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(hedgeTimer);
+          try { loserCtrl?.abort(); } catch {}
+          resolve(res);
+        };
+
+        const handleFailure = async (item, err) => {
+          if (settled) return;
+          if (isUserAbortError(err, signal)) {
+            settled = true;
+            clearTimeout(hedgeTimer);
+            try { primaryTask.ctrl.abort(); } catch {}
+            try { hedgeCtrl?.abort(); } catch {}
+            reject(createUserAbortError());
+            return;
+          }
+          const kind = await reportModelFailure(item.provider, item.apiKey, item.model, err, err?.status);
+          if (kind === 'auth') skippedProviders.add(item.provider);
+          if (!firstErr) firstErr = err;
+          pendingFailures++;
+
+          // Jika primary gagal cepat sebelum hedge sempat jalan, segera gagal-cepat ke loop fallback normal
+          if (!hedgeStarted) {
+            settled = true;
+            clearTimeout(hedgeTimer);
+            reject(firstErr);
+            return;
+          }
+          if (pendingFailures >= expectedTasks) {
+            settled = true;
+            clearTimeout(hedgeTimer);
+            reject(firstErr);
+          }
+        };
+
+        const primaryTask = runRaceCandidate(
+          primary,
+          signal,
+          (partial) => {
+            if (settled) return;
+            if (partial && partial.length > 0) primaryHasStreamed = true;
+            if (!streamOwner && partial && partial.includes('{')) streamOwner = 'primary';
+            if (streamOwner === 'primary' && typeof options.onPartialText === 'function') {
+              options.onPartialText(partial, { coordOrder: primary.coordOrder || 'yx', provider: primary.provider, model: primary.model });
+            }
+          },
+          ADAPTIVE_PRIMARY_TIMEOUT_MS
+        );
+
+        primaryTask.promise.then(
+          res => finishSuccess(res, hedgeCtrl),
+          err => void handleFailure(primary, err)
+        );
+
+        hedgeTimer = setTimeout(() => {
+          if (settled || primaryHasStreamed || signal?.aborted) return;
+          hedgeStarted = true;
+          expectedTasks = 2;
+          attemptedKeys.add(candidateKey(hedgeCandidate));
+          const hTask = runRaceCandidate(
+            hedgeCandidate,
+            signal,
+            (partial) => {
+              if (settled) return;
+              if (!streamOwner && partial && partial.includes('{')) streamOwner = 'hedge';
+              if (streamOwner === 'hedge' && typeof options.onPartialText === 'function') {
+                options.onPartialText(partial, { coordOrder: hedgeCandidate.coordOrder || 'yx', provider: hedgeCandidate.provider, model: hedgeCandidate.model });
+              }
+            },
+            ADAPTIVE_PRIMARY_TIMEOUT_MS
+          );
+          hedgeCtrl = hTask.ctrl;
+          hTask.promise.then(
+            res => finishSuccess(res, primaryTask.ctrl),
+            err => void handleFailure(hedgeCandidate, err)
+          );
+        }, HEDGE_DELAY_MS);
+      });
+
+      if (winner) return winner;
+    } catch (err) {
+      if (isUserAbortError(err, signal)) throw createUserAbortError();
+      lastError = err;
+    }
+  }
+
+  for (let i = 0; i < candidates.length; i++) {
+    const item = candidates[i];
     if (signal?.aborted) throw createUserAbortError();
-    if (skippedProviders.has(item.provider)) continue;
+    if (attemptedKeys.has(candidateKey(item)) || skippedProviders.has(item.provider)) continue;
+    const hasBackup = i < candidates.length - 1;
+    const timeoutMs = hasBackup ? ADAPTIVE_PRIMARY_TIMEOUT_MS : ADAPTIVE_FINAL_TIMEOUT_MS;
     const started = Date.now();
     try {
       const content = await executeDirectModelRequest(
@@ -193,7 +364,11 @@ export async function visionAutoAll(imageBase64, prompt, apiKeysMap = {}, mode =
         'vision',
         {
           ...options,
-          chatUrlOverride: item.resolvedChatUrl || undefined
+          timeoutMs,
+          chatUrlOverride: item.resolvedChatUrl || undefined,
+          onPartialText: typeof options.onPartialText === 'function'
+            ? (partial) => options.onPartialText(partial, { coordOrder: item.coordOrder || 'yx', provider: item.provider, model: item.model })
+            : undefined
         }
       );
       if (content && content.trim().length > 0) {

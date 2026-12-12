@@ -23,12 +23,13 @@ import {
 } from './vision-model-manager.js';
 
 const DEFAULT_TEXT_MAX_TOKENS = 4096;
-const DEFAULT_VISION_MAX_TOKENS = 4096;
-const DEFAULT_TEXT_TIMEOUT_MS = 25000;
-const DEFAULT_VISION_TIMEOUT_MS = 25000;
+const DEFAULT_VISION_MAX_TOKENS = 2048;
+const DEFAULT_TEXT_TIMEOUT_MS = 22000;
+const DEFAULT_VISION_TIMEOUT_MS = 22000;
+const ADAPTIVE_PRIMARY_TIMEOUT_MS = 14000;
 
 const VISION_SYSTEM_PROMPT =
-  'You are a strict manga/comic Vision OCR & translation engine. Follow the requested JSON schema precisely and return ONLY compact valid JSON with no markdown, no code fences, and no commentary.';
+  'Manga Vision OCR & translator. Output ONLY a compact minified JSON array, no markdown.';
 
 let customFetchImpl = null;
 
@@ -173,7 +174,155 @@ async function requestJson(url, options = {}, timeoutMs = 45000, externalSignal 
   }
 }
 
-function buildGeminiBody(messages, task, maxTokens, { noThinkStyle = 'none' } = {}) {
+async function requestSseOrJson(url, options = {}, timeoutMs = 22000, externalSignal = null, { chatType = 'openai', onPartialText = null } = {}) {
+  if (externalSignal?.aborted) {
+    throw createUserAbortError();
+  }
+  const fetchFn = getFetch();
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (externalSignal) {
+    externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    const { signal: _ignored, ...restOptions } = options;
+    const response = await fetchFn(url, {
+      cache: 'no-store',
+      ...restOptions,
+      signal: controller.signal
+    });
+
+    if (!response.ok) {
+      const errRaw = await response.text().catch(() => '');
+      let errPayload = null;
+      if (errRaw) {
+        try {
+          errPayload = JSON.parse(errRaw);
+        } catch {
+          errPayload = { raw: errRaw };
+        }
+      }
+      const err = new Error(extractErrorText(errPayload, response.status));
+      err.status = response.status;
+      err.payload = errPayload;
+      err.url = url;
+      throw err;
+    }
+
+    const contentType = String(response.headers?.get?.('content-type') || '').toLowerCase();
+    const isSse = contentType.includes('text/event-stream');
+    if (!isSse || !response.body || typeof response.body.getReader !== 'function') {
+      const text = await response.text();
+      if (externalSignal?.aborted) throw createUserAbortError();
+      let payload = null;
+      if (text) {
+        try {
+          payload = JSON.parse(text);
+        } catch {
+          payload = { raw: text };
+        }
+      }
+      const content = extractChatContent(chatType, payload);
+      if (content && typeof onPartialText === 'function') {
+        try { onPartialText(content); } catch {}
+      }
+      return content;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let sseBuffer = '';
+    let accumulated = '';
+    let lastEmitLen = 0;
+
+    const processDataLine = (rawLine) => {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) return;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') return;
+      try {
+        const chunk = JSON.parse(dataStr);
+        let delta = '';
+        if (chatType === 'gemini') {
+          const parts = chunk?.candidates?.[0]?.content?.parts;
+          if (Array.isArray(parts)) {
+            delta = parts
+              .filter(p => p && !p.thought && typeof p.text === 'string')
+              .map(p => p.text)
+              .join('');
+          }
+        } else {
+          const choice = chunk?.choices?.[0];
+          const dContent = choice?.delta?.content ?? choice?.message?.content;
+          if (typeof dContent === 'string') {
+            delta = dContent;
+          } else if (Array.isArray(dContent)) {
+            delta = dContent.map(p => (typeof p === 'string' ? p : p?.text || '')).join('');
+          }
+        }
+        if (delta) {
+          accumulated += delta;
+          if (
+            typeof onPartialText === 'function' &&
+            accumulated.length > lastEmitLen &&
+            (delta.includes('}') || accumulated.length - lastEmitLen >= 48)
+          ) {
+            lastEmitLen = accumulated.length;
+            try { onPartialText(accumulated); } catch {}
+          }
+        }
+      } catch {
+        // Ignore partial / heartbeat SSE JSON lines
+      }
+    };
+
+    try {
+      while (true) {
+        if (externalSignal?.aborted) throw createUserAbortError();
+        const { done, value } = await reader.read();
+        if (done) break;
+        sseBuffer += decoder.decode(value, { stream: true });
+        let nlIdx = sseBuffer.indexOf('\n');
+        while (nlIdx !== -1) {
+          const line = sseBuffer.slice(0, nlIdx);
+          sseBuffer = sseBuffer.slice(nlIdx + 1);
+          processDataLine(line);
+          nlIdx = sseBuffer.indexOf('\n');
+        }
+      }
+      sseBuffer += decoder.decode();
+      if (sseBuffer.trim()) {
+        for (const rem of sseBuffer.split(/\r?\n/)) {
+          processDataLine(rem);
+        }
+      }
+    } finally {
+      try { reader.releaseLock(); } catch {}
+    }
+
+    if (externalSignal?.aborted) throw createUserAbortError();
+    return accumulated.trim();
+  } catch (err) {
+    if (isUserAbortError(err, externalSignal)) {
+      throw createUserAbortError();
+    }
+    if (err?.name === 'AbortError') {
+      const timeoutErr = new Error(`Request timed out (${Math.round(timeoutMs / 1000)}s)`);
+      timeoutErr.status = 408;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+    if (externalSignal) {
+      externalSignal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+}
+
+function buildGeminiBody(messages, task, maxTokens, { noThinkStyle = 'none', useJsonMime = true } = {}) {
   let systemText = '';
   const contents = [];
 
@@ -205,6 +354,9 @@ function buildGeminiBody(messages, task, maxTokens, { noThinkStyle = 'none' } = 
     temperature: task === 'vision' ? 0 : 0.3,
     maxOutputTokens: maxTokens
   };
+  if (task === 'vision' && useJsonMime) {
+    generationConfig.responseMimeType = 'application/json';
+  }
   applyGeminiThinkingConfig(generationConfig, noThinkStyle);
 
   const body = { contents, generationConfig };
@@ -239,40 +391,63 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
   }
 
   const noThinkStyle = task === 'vision' ? resolveNoThinkStyle(providerId, modelId) : 'none';
+  const wantStream = task === 'vision' && typeof options.onPartialText === 'function' && options.stream !== false;
 
   if (cfg.chatType === 'gemini') {
     const geminiHeaders = {
       'Content-Type': 'application/json',
-      Accept: 'application/json'
+      Accept: wantStream ? 'text/event-stream, application/json' : 'application/json'
     };
+    const geminiStreamUrl = wantStream && primaryUrl.includes(':generateContent')
+      ? primaryUrl.replace(':generateContent', ':streamGenerateContent') + (primaryUrl.includes('?') ? '&alt=sse' : '?alt=sse')
+      : primaryUrl;
     let curStyle = noThinkStyle;
-    let payload;
+    let useJsonMime = true;
+    let useStreaming = wantStream && geminiStreamUrl !== primaryUrl;
+    let content = '';
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        payload = await requestJson(
-          primaryUrl,
-          {
-            method: 'POST',
-            headers: geminiHeaders,
-            body: JSON.stringify(buildGeminiBody(messages, task, maxTokens, { noThinkStyle: curStyle }))
-          },
-          timeoutMs,
-          externalSignal
-        );
+        const reqUrl = useStreaming ? geminiStreamUrl : primaryUrl;
+        const bodyStr = JSON.stringify(buildGeminiBody(messages, task, maxTokens, { noThinkStyle: curStyle, useJsonMime }));
+        if (useStreaming) {
+          content = await requestSseOrJson(
+            reqUrl,
+            { method: 'POST', headers: geminiHeaders, body: bodyStr },
+            timeoutMs,
+            externalSignal,
+            { chatType: 'gemini', onPartialText: options.onPartialText }
+          );
+        } else {
+          const payload = await requestJson(
+            reqUrl,
+            { method: 'POST', headers: geminiHeaders, body: bodyStr },
+            timeoutMs,
+            externalSignal
+          );
+          content = extractChatContent('gemini', payload);
+        }
         break;
       } catch (err) {
         if (isUserAbortError(err, externalSignal)) throw createUserAbortError();
         if (err?.status === 400 && attempt < 2) {
-          const nextStyle = nextFallbackNoThinkStyle(curStyle, err.message || '');
+          const msg = String(err.message || '');
+          if (useJsonMime && /responseMimeType|response_mime_type|json mode|mime/i.test(msg)) {
+            useJsonMime = false;
+            continue;
+          }
+          const nextStyle = nextFallbackNoThinkStyle(curStyle, msg);
           if (nextStyle !== null) {
             curStyle = nextStyle;
+            continue;
+          }
+          if (useStreaming) {
+            useStreaming = false;
             continue;
           }
         }
         throw err;
       }
     }
-    const content = extractChatContent('gemini', payload);
     if (!content) {
       const err = new Error(`${cfg.label}: Empty response from ${modelId}`);
       err.status = 502;
@@ -292,7 +467,7 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
     const payload = {
       model: modelId,
       messages,
-      stream: false,
+      stream: Boolean(opts.stream),
       temperature: task === 'vision' ? 0 : 0.3
     };
     if (opts.useMaxCompletionTokens) {
@@ -310,23 +485,33 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
     try {
       const headers = {
         'Content-Type': 'application/json',
-        ...cfg.headers(cleanKey)
+        ...cfg.headers(cleanKey),
+        ...(wantStream ? { Accept: 'text/event-stream, application/json' } : {})
       };
       let curStyle = noThinkStyle;
       let useMaxCompTokens = false;
-      let payload;
+      let useStreaming = wantStream;
+      let content = '';
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          payload = await requestJson(
-            endpoint,
-            {
-              method: 'POST',
-              headers,
-              body: buildPayloadBody({ useMaxCompletionTokens: useMaxCompTokens, noThinkStyle: curStyle })
-            },
-            timeoutMs,
-            externalSignal
-          );
+          const bodyStr = buildPayloadBody({ useMaxCompletionTokens: useMaxCompTokens, noThinkStyle: curStyle, stream: useStreaming });
+          if (useStreaming) {
+            content = await requestSseOrJson(
+              endpoint,
+              { method: 'POST', headers, body: bodyStr },
+              timeoutMs,
+              externalSignal,
+              { chatType: 'openai', onPartialText: options.onPartialText }
+            );
+          } else {
+            const payload = await requestJson(
+              endpoint,
+              { method: 'POST', headers, body: bodyStr },
+              timeoutMs,
+              externalSignal
+            );
+            content = extractChatContent('openai', payload);
+          }
           break;
         } catch (err) {
           if (isUserAbortError(err, externalSignal)) throw createUserAbortError();
@@ -345,12 +530,15 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
               curStyle = 'enable_thinking_false';
               continue;
             }
+            if (useStreaming && /stream/i.test(msg)) {
+              useStreaming = false;
+              continue;
+            }
           }
           throw err;
         }
       }
 
-      const content = extractChatContent('openai', payload);
       if (!content) {
         const err = new Error(`${cfg.label}: Empty response from ${modelId}`);
         err.status = 502;
@@ -434,8 +622,11 @@ export function createVisionProvider(providerId) {
     }
 
     let lastError = null;
-    for (const candidate of candidates) {
+    for (let i = 0; i < candidates.length; i++) {
+      const candidate = candidates[i];
       if (signal?.aborted) throw createUserAbortError();
+      const hasBackup = i < candidates.length - 1;
+      const adaptiveTimeout = options.timeoutMs || (hasBackup ? ADAPTIVE_PRIMARY_TIMEOUT_MS : DEFAULT_VISION_TIMEOUT_MS);
       const started = Date.now();
       try {
         const content = await executeDirectModelRequest(
@@ -446,6 +637,7 @@ export function createVisionProvider(providerId) {
           task,
           {
             ...options,
+            timeoutMs: adaptiveTimeout,
             chatUrlOverride: candidate.resolvedChatUrl || undefined
           }
         );
