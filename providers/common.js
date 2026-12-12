@@ -266,8 +266,7 @@ async function requestSseOrJson(url, options = {}, timeoutMs = 22000, externalSi
           accumulated += delta;
           if (
             typeof onPartialText === 'function' &&
-            accumulated.length > lastEmitLen &&
-            (delta.includes('}') || accumulated.length - lastEmitLen >= 48)
+            (lastEmitLen === 0 || (accumulated.length > lastEmitLen && (delta.includes('}') || accumulated.length - lastEmitLen >= 48)))
           ) {
             lastEmitLen = accumulated.length;
             try { onPartialText(accumulated); } catch {}
@@ -391,7 +390,7 @@ export async function executeDirectModelRequest(providerId, apiKey, modelId, mes
   }
 
   const noThinkStyle = task === 'vision' ? resolveNoThinkStyle(providerId, modelId) : 'none';
-  const wantStream = task === 'vision' && typeof options.onPartialText === 'function' && options.stream !== false;
+  const wantStream = task === 'vision' && (options.stream === true || typeof options.onPartialText === 'function') && options.stream !== false;
 
   if (cfg.chatType === 'gemini') {
     const geminiHeaders = {
@@ -616,7 +615,9 @@ export function createVisionProvider(providerId) {
       candidates = [
         {
           id: reqModel,
-          resolvedChatUrl: cachedMatch?.resolvedChatUrl || null
+          resolvedChatUrl: cachedMatch?.resolvedChatUrl || null,
+          coordOrder: cachedMatch?.coordOrder || 'yx',
+          groundingIoU: cachedMatch?.groundingIoU || 0.75
         }
       ];
     }
@@ -642,6 +643,15 @@ export function createVisionProvider(providerId) {
           }
         );
         await reportModelSuccess(providerId, cleanKey, candidate.id, Date.now() - started);
+        if (typeof options.onModelResolved === 'function') {
+          try {
+            options.onModelResolved({
+              id: candidate.id,
+              coordOrder: candidate.coordOrder || 'yx',
+              groundingIoU: candidate.groundingIoU || 0.75
+            });
+          } catch {}
+        }
         return content;
       } catch (err) {
         if (isUserAbortError(err, signal)) throw createUserAbortError();

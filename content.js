@@ -986,15 +986,7 @@
   }
 
   chrome.runtime.onMessage.addListener((req, sender, resp) => {
-    if (req.action === 'streamBubbles') {
-      if (isProcessing && req.requestId && req.requestId === activeRequestId) {
-        const blocks = req.data?.textBlocks || [];
-        if (blocks.length > 0) {
-          showOverlays(blocks, req.data?.viewport);
-        }
-      }
-      resp({ success: true });
-    } else if (req.action === 'showOverlays') {
+    if (req.action === 'showOverlays') {
       showOverlays(req.data?.textBlocks || [], req.data?.viewport);
       resp({ success: true });
     } else if (req.action === 'clearOverlays') {

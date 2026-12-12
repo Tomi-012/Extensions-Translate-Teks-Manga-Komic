@@ -9,7 +9,6 @@ import {
   generateMangaPrompt,
   generateRecoveryMangaPrompt,
   parseMangaOutput,
-  parseStreamingMangaBlocks,
   looksLikeNoTextResponse
 } from './utils/manga-parser.js';
 import { refineBlocksFromDataUrl } from './utils/bubble-refiner.js';
@@ -265,8 +264,10 @@ function hasUsableGeometry(blocks) {
     const uniqueCoords = new Set(blocks.map(b => `${Math.round(b.x)},${Math.round(b.y)}`));
     if (uniqueCoords.size === 1) return false;
   }
+  // Hanya tolak kotak "full-page" rusak (lebar > 82% DAN tinggi > 45% untuk teks pendek <= 20 huruf),
+  // agar kotak narasi lebar atau SFX horizontal yang tidak diberi tag "sfx" tidak pernah falsely ditolak!
   const hasBloatedShortBox = blocks.some(
-    b => b.shape !== 'sfx' && b.width > 55 && String(b.translation || '').trim().length <= 20
+    b => b.shape !== 'sfx' && b.width > 82 && b.height > 45 && String(b.translation || '').trim().length <= 20
   );
   if (hasBloatedShortBox) return false;
   return true;
@@ -274,56 +275,22 @@ function hasUsableGeometry(blocks) {
 
 // --- Core Manga Vision Translation Pipeline ---
 
-async function processTranslation(data, signal = null, senderTabId = null) {
+async function processTranslation(data, signal = null, _senderTabId = null) {
   if (signal?.aborted) throw createUserAbortError();
-  const { screenshot, targetLang, provider: requestedProvider, model: requestedModel, requestId } = data;
+  const { screenshot, targetLang, provider: requestedProvider, model: requestedModel } = data;
   if (!screenshot || !screenshot.image) throw new Error('No screenshot');
-
-  // Helper Streaming SSE: kirim bubble bertahap ke tab aktif begitu objek JSON selesai diterima
-  const createPartialEmitter = (defaultCoordOrder = 'yx') => {
-    if (!senderTabId || !requestId) return null;
-    let lastCount = 0;
-    let lastEmitMs = 0;
-    let emitSeq = 0;
-    let inFlight = false;
-    return (partialText, meta = null) => {
-      if (signal?.aborted || inFlight) return;
-      const now = Date.now();
-      if (now - lastEmitMs < 180) return;
-      const coordOrder = meta?.coordOrder || defaultCoordOrder || 'yx';
-      const blocks = parseStreamingMangaBlocks(partialText, { coordOrder });
-      if (blocks.length <= lastCount || !hasUsableGeometry(blocks)) return;
-      lastCount = blocks.length;
-      lastEmitMs = now;
-      const mySeq = ++emitSeq;
-      inFlight = true;
-      refineBlocksFromDataUrl(blocks, screenshot.image)
-        .then(refinedOnCrop => {
-          if (signal?.aborted || mySeq !== emitSeq) return;
-          const refinedBlocks = remapBlocksFromCrop(refinedOnCrop, screenshot.cropNorm);
-          chrome.tabs.sendMessage(senderTabId, {
-            action: 'streamBubbles',
-            requestId,
-            data: { textBlocks: refinedBlocks, viewport: screenshot.viewport }
-          }).catch(() => {});
-        })
-        .catch(() => {})
-        .finally(() => {
-          inFlight = false;
-        });
-    };
-  };
 
   const settings = await getSettings();
   const disabledProviders = Array.isArray(settings.disabledProviders) ? settings.disabledProviders : [];
   const disabledSet = new Set(disabledProviders.map(p => String(p).toLowerCase()));
   const provider = requestedProvider || settings.provider || 'openrouter';
   const modelId = requestedModel || settings.providerModels?.[provider] || settings.model || 'auto';
+  const isRoundRobinMode = String(modelId || '').toLowerCase() === 'auto_round_robin';
   const allApiKeys = await getApiKeys();
   const enabledApiKeys = filterEnabledApiKeys(allApiKeys, disabledProviders);
 
-  const cacheScope = `${targetLang}:${provider}:${[...disabledSet].sort().join(',')}`;
-  const cached = getCachedOcrResult(screenshot.image, cacheScope);
+  const cacheScope = `${targetLang}:${provider}:${modelId}:${[...disabledSet].sort().join(',')}`;
+  const cached = isRoundRobinMode ? null : getCachedOcrResult(screenshot.image, cacheScope);
   if (cached) {
     log('OCR cache hit — returning cached translation (with fresh capture viewport)');
     return {
@@ -352,13 +319,14 @@ async function processTranslation(data, signal = null, senderTabId = null) {
     for (let index = 0; index < promptAttempts.length; index++) {
       if (signal?.aborted) throw createUserAbortError();
       try {
-        const onPartialText = index === 0 ? createPartialEmitter('yx') : null;
+        // Tetap aktifkan SSE di balik layar (stream: true) untuk kecepatan & liveness Smart Hedge,
+        // tetapi tampilkan seluruh bubble sekaligus setelah selesai penuh tanpa parsial satu-satu.
         const res = await providerManager.visionAutoAll(
           screenshot.image,
           promptAttempts[index],
           enabledApiKeys,
           modelId,
-          { signal, onPartialText }
+          { signal, stream: true }
         );
         if (signal?.aborted) throw createUserAbortError();
         const parseMeta = parseMangaOutput(res.content, { coordOrder: res.coordOrder || 'yx' });
@@ -389,7 +357,7 @@ async function processTranslation(data, signal = null, senderTabId = null) {
             usedProvider: res.provider,
             usedModel: res.model
           };
-          setCachedOcrResult(screenshot.image, cacheScope, result);
+          if (!isRoundRobinMode) setCachedOcrResult(screenshot.image, cacheScope, result);
           log(`Auto-All OCR success via ${res.provider}/${res.model}: ${refinedBlocks.length} refined blocks`);
           return result;
         }
@@ -445,21 +413,25 @@ async function processTranslation(data, signal = null, senderTabId = null) {
     try {
       for (let index = 0; index < promptAttempts.length; index++) {
         if (signal?.aborted) throw createUserAbortError();
-        const cachedEntryPre = await providerManager.getCachedProviderEntry(currentProvider, currentKey).catch(() => null);
-        const matchedModelPre = cachedEntryPre?.models?.find(m => m.id === currentModel) || cachedEntryPre?.models?.[0];
-        const onPartialText = index === 0 ? createPartialEmitter(matchedModelPre?.coordOrder || 'yx') : null;
+        let resolvedModelMeta = null;
         const rawContent = await providerManager.vision(
           currentProvider,
           screenshot.image,
           promptAttempts[index],
           currentKey,
           currentModel,
-          { signal, onPartialText }
+          {
+            signal,
+            stream: true,
+            onModelResolved: (meta) => { resolvedModelMeta = meta; }
+          }
         );
         if (signal?.aborted) throw createUserAbortError();
 
-        const cachedEntry = await providerManager.getCachedProviderEntry(currentProvider, currentKey).catch(() => null);
-        const matchedModel = cachedEntry?.models?.find(m => m.id === currentModel) || cachedEntry?.models?.[0];
+        const cachedEntry = !resolvedModelMeta
+          ? await providerManager.getCachedProviderEntry(currentProvider, currentKey).catch(() => null)
+          : null;
+        const matchedModel = resolvedModelMeta || cachedEntry?.models?.find(m => m.id === currentModel) || cachedEntry?.models?.[0];
         const parseMeta = parseMangaOutput(rawContent, { coordOrder: matchedModel?.coordOrder || 'yx' });
         const blocks = parseMeta.blocks || [];
 
@@ -472,7 +444,8 @@ async function processTranslation(data, signal = null, senderTabId = null) {
             textBlocks: blocks,
             viewport: screenshot.viewport,
             wasTruncated: parseMeta.wasTruncated === true,
-            usedProvider: currentProvider
+            usedProvider: currentProvider,
+            usedModel: matchedModel?.id || currentModel
           };
         }
 
@@ -484,10 +457,11 @@ async function processTranslation(data, signal = null, senderTabId = null) {
             textBlocks: refinedBlocks,
             viewport: screenshot.viewport,
             wasTruncated: false,
-            usedProvider: currentProvider
+            usedProvider: currentProvider,
+            usedModel: matchedModel?.id || currentModel
           };
-          setCachedOcrResult(screenshot.image, cacheScope, result);
-          log(`OCR accepted via ${currentProvider}: ${refinedBlocks.length} refined blocks`);
+          if (!isRoundRobinMode) setCachedOcrResult(screenshot.image, cacheScope, result);
+          log(`OCR accepted via ${currentProvider}/${result.usedModel}: ${refinedBlocks.length} refined blocks`);
           return result;
         }
 

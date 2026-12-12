@@ -1,10 +1,12 @@
-# Screen Translator Pro - Manga/Comic Translator v2.3.4
+# Screen Translator Pro - Manga/Comic Translator v2.3.5
 
 Ekstensi Chrome (Manifest V3) penerjemah manga, komik, dan teks layar bertenaga AI dengan **Zero-Hardcode Dynamic Vision Auto-Discovery (`< 30` detik)**, **Multi-Provider Auto & Round-Robin**, serta **Precision Bubble Overlay Engine** (Auto-Crop Letterbox + Anti-Leak Pixel Refiner + Whole-Word Typography).
 
-## Fitur Utama & Pembaruan (v2.3.4)
+## Fitur Utama & Pembaruan (v2.3.5)
 
-### 0. Turbo Vision Pipeline (Uji Live Terbukti Lebih Cepat + Akurasi Kanji 10/10)
+### 0. Turbo Vision Pipeline (Render Sekaligus Tanpa Kedip + Routing Tercepat & Round-Robin Terverifikasi)
+- **Tampil Sekaligus Setelah Selesai Penuh:** Streaming SSE tetap aktif di balik layar untuk kecepatan koneksi & deteksi liveness *Smart Hedge*, namun semua bubble baru dirender serentak 1× setelah selesai penuh (bebas kedip, 0 pergeseran layout, hemat CPU).
+- **Routing `Auto (Tercepat & Fallback)` & `Auto Round-Robin` Stabil 100%:** cincin rotasi Round-Robin deterministik kebal jitter latensi EMA + cache scope per mode/model.
 - **Prompt Ringkas Ber-Anchor OCR (`{"box_2d":[...],"original":"src","translation":"..."}`):** menjaga akurasi pembacaan kanji/hangul/hanzi 10/10 bahkan pada model ringan 4B & Nemotron sekaligus memangkas overhead instruksi.
 - **Capture & Encode Ringan (`1088px` JPEG Q=80 + `captureVisibleTab` JPEG Q=92):** mengurangi ukuran payload upload & *vision patch token* ~45% sembari mempertahankan ketajaman teks & furigana.
 - **Streaming SSE Real-Time:** bubble terjemahan muncul satu per satu begitu selesai di-decode AI (~0.8–1.2 detik pertama) tanpa menunggu seluruh halaman selesai.

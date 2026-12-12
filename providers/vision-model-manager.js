@@ -1817,9 +1817,10 @@ function computeEffectiveScore(model, rawLat) {
   const iou = Number.isFinite(model?.groundingIoU) && model.groundingIoU > 0.1 ? model.groundingIoU : 0.75;
   const modelId = String(model?.id || model?.model || '');
   // Model mikro <= 4B (mis. nemotron-3.5-bolt-e4b, gemma-3-4b) rawan berhenti dini pada halaman manga padat 6+ bubble;
-  // tetap disimpan sebagai cadangan, tetapi diberi penalti skor 3x agar model penuh yang cepat (120B/Flash/GPT/Gemini) selalu #1.
-  const microPenalty = MICRO_EDGE_VLM_RE.test(modelId) ? 3.0 : 1.0;
-  return (lat * microPenalty) / (iou * iou);
+  // tetap disimpan sebagai cadangan darurat di tier bawah (+100_000ms) agar semua model penuh yang sehat
+  // (120B/Flash/GPT/Gemini) selalu diprioritaskan lebih dulu sebelum fallback ke model mikro.
+  const microTierOffset = MICRO_EDGE_VLM_RE.test(modelId) ? 100000 : 0;
+  return microTierOffset + lat / (iou * iou);
 }
 
 export function sortModelsByLatencyAsc(models, statsMap = null) {
@@ -2564,29 +2565,45 @@ export async function getOrderedCandidates(providerId, apiKey, options = {}) {
     return Number.isFinite(lat) && lat > 0 ? lat : PROBE_HARD_MAX_MS;
   };
 
-  // Urutkan berdasarkan effectiveScore = latencyMs / (groundingIoU^2)
-  healthy.sort((a, b) => {
-    const scoreA = computeEffectiveScore(a, getLatency(a));
-    const scoreB = computeEffectiveScore(b, getLatency(b));
-    if (scoreA !== scoreB) return scoreA - scoreB;
-    return (b.qualityScore || 0) - (a.qualityScore || 0);
-  });
-  cooling.sort((a, b) => a.until - b.until);
-
-  let ordered = healthy.map(m => ({
+  // Urutkan berdasarkan effectiveScore = (latencyMs * microPenalty) / (groundingIoU^2)
+  // Khusus Round-Robin: putar hanya pada model penuh (non-mikro) secara deterministik agar fluktuasi
+  // latensi EMA tidak mengacak rotasi & model mikro (<=4B) tidak menurunkan akurasi (tetap jadi fallback ekor).
+  let ordered = [];
+  const toEntry = (m) => ({
     id: m.id,
     latencyMs: getLatency(m),
     resolvedChatUrl: m.resolvedChatUrl || null,
     coordOrder: m.coordOrder || 'yx',
     groundingIoU: m.groundingIoU || 0.75
-  }));
+  });
 
-  if (ordered.length > 1 && isRoundRobin) {
-    const shift = await nextRoundRobinIndex(`${pid}:vision`, ordered.length);
-    if (shift > 0) {
-      ordered = [...ordered.slice(shift), ...ordered.slice(0, shift)];
+  if (isRoundRobin && healthy.length > 1) {
+    const fullModels = healthy
+      .filter(m => !MICRO_EDGE_VLM_RE.test(String(m.id || '')))
+      .sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')));
+    const microModels = healthy
+      .filter(m => MICRO_EDGE_VLM_RE.test(String(m.id || '')))
+      .sort((a, b) => String(a.id || '').localeCompare(String(b.id || '')));
+    const ring = fullModels.length > 0 ? fullModels : microModels;
+    const tail = fullModels.length > 0 ? microModels : [];
+    let rotated = ring.map(toEntry);
+    if (rotated.length > 1) {
+      const shift = await nextRoundRobinIndex(`${pid}:vision`, rotated.length);
+      if (shift > 0) {
+        rotated = [...rotated.slice(shift), ...rotated.slice(0, shift)];
+      }
     }
+    ordered = [...rotated, ...tail.map(toEntry)];
+  } else {
+    healthy.sort((a, b) => {
+      const scoreA = computeEffectiveScore(a, getLatency(a));
+      const scoreB = computeEffectiveScore(b, getLatency(b));
+      if (scoreA !== scoreB) return scoreA - scoreB;
+      return (b.qualityScore || 0) - (a.qualityScore || 0);
+    });
+    ordered = healthy.map(toEntry);
   }
+  cooling.sort((a, b) => a.until - b.until);
 
   if (cooling.length > 0) {
     ordered = [
@@ -2930,16 +2947,32 @@ export async function resolveMultiProviderCandidates(apiKeysMap = {}, options = 
 
   let ordered = [];
   if (isRoundRobin && healthy.length > 1) {
+    // Urutan cincin Round-Robin deterministik lintas provider:
+    // putar merata hanya pada model penuh (non-mikro) bila tersedia agar akurasi tidak turun,
+    // sementara model mikro (<=4B) tetap di ekor sebagai cadangan darurat.
+    const fullPool = healthy.filter(c => !MICRO_EDGE_VLM_RE.test(String(c.model || '')));
+    const microPool = healthy
+      .filter(c => MICRO_EDGE_VLM_RE.test(String(c.model || '')))
+      .sort((a, b) => {
+        const pCmp = String(a.provider || '').localeCompare(String(b.provider || ''));
+        return pCmp !== 0 ? pCmp : String(a.model || '').localeCompare(String(b.model || ''));
+      });
+    const ringSource = fullPool.length > 0 ? fullPool : microPool;
+    const tailMicro = fullPool.length > 0 ? microPool : [];
+
     const byProvider = new Map();
-    for (const c of healthy) {
+    for (const c of ringSource) {
       if (!byProvider.has(c.provider)) byProvider.set(c.provider, []);
       byProvider.get(c.provider).push(c);
     }
-    const groups = Array.from(byProvider.values());
-    for (const g of groups) g.sort(sortBySpeed);
-    groups.sort((ga, gb) => (ga[0]?.latencyMs || PROBE_HARD_MAX_MS) - (gb[0]?.latencyMs || PROBE_HARD_MAX_MS));
+    const providerKeys = Array.from(byProvider.keys()).sort((a, b) => a.localeCompare(b));
+    const groups = providerKeys.map(pk => {
+      const g = byProvider.get(pk);
+      g.sort((a, b) => String(a.model || '').localeCompare(String(b.model || '')));
+      return g;
+    });
 
-    // Interleave lintas provider agar request tersebar merata ke semua provider aktif
+    // Interleave lintas provider agar setiap klik bergantian merata ke seluruh provider aktif
     const interleaved = [];
     let added = true;
     while (added) {
@@ -2952,8 +2985,12 @@ export async function resolveMultiProviderCandidates(apiKeysMap = {}, options = 
       }
     }
 
-    const shift = await nextRoundRobinIndex(`${AUTO_ALL_PROVIDER_ID}:vision`, interleaved.length);
-    ordered = shift > 0 ? [...interleaved.slice(shift), ...interleaved.slice(0, shift)] : interleaved;
+    let rotated = interleaved;
+    if (interleaved.length > 1) {
+      const shift = await nextRoundRobinIndex(`${AUTO_ALL_PROVIDER_ID}:vision`, interleaved.length);
+      rotated = shift > 0 ? [...interleaved.slice(shift), ...interleaved.slice(0, shift)] : interleaved;
+    }
+    ordered = [...rotated, ...tailMicro];
   } else {
     healthy.sort(sortBySpeed);
     ordered = healthy;
