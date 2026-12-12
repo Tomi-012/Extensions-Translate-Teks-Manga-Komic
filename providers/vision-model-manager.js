@@ -1810,10 +1810,16 @@ export async function clearProviderCache(providerId = null) {
   }
 }
 
+const MICRO_EDGE_VLM_RE = /(?:^|[-_/.:])(?:e?[234]b|2\.5b|3\.8b|4b-it|nano-4b)(?:[-_/.:]|$)/i;
+
 function computeEffectiveScore(model, rawLat) {
   const lat = Number.isFinite(rawLat) && rawLat > 0 ? rawLat : PROBE_HARD_MAX_MS;
   const iou = Number.isFinite(model?.groundingIoU) && model.groundingIoU > 0.1 ? model.groundingIoU : 0.75;
-  return lat / (iou * iou);
+  const modelId = String(model?.id || model?.model || '');
+  // Model mikro <= 4B (mis. nemotron-3.5-bolt-e4b, gemma-3-4b) rawan berhenti dini pada halaman manga padat 6+ bubble;
+  // tetap disimpan sebagai cadangan, tetapi diberi penalti skor 3x agar model penuh yang cepat (120B/Flash/GPT/Gemini) selalu #1.
+  const microPenalty = MICRO_EDGE_VLM_RE.test(modelId) ? 3.0 : 1.0;
+  return (lat * microPenalty) / (iou * iou);
 }
 
 export function sortModelsByLatencyAsc(models, statsMap = null) {

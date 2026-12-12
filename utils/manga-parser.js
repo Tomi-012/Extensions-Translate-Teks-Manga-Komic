@@ -4,17 +4,16 @@
 export function generateMangaPrompt(targetLang) {
   return `Manga/comic Vision OCR & translator. Detect, localize precisely, and translate EVERY visible text in the image into natural, concise ${targetLang} (speech bubbles, double-bubble lobes separately, thought bubbles, narration boxes, SFX, signs, whispers).
 Return ONLY a single-line minified JSON array (no markdown/newlines), or [] if no text.
-Schema per item: {"box_2d":[ymin,xmin,ymax,xmax],"translation":"${targetLang}"}
+Schema per item: {"box_2d":[ymin,xmin,ymax,xmax],"original":"src","translation":"${targetLang}"}
 Rules:
 - "box_2d": [ymin,xmin,ymax,xmax] integers 0..1000 (Y first: top,left,bottom,right; ymin<ymax, xmin<xmax), tightly enclosing text INSIDE each bubble border. Never merge separate bubbles.
-- Do NOT include original source text; output ONLY the translated text in "translation".
 - Optional keys ONLY when non-default: "shape":"thought"|"box"|"sfx"|"floating", "align":"left"|"right", "font_scale":number (0.6 whisper, 1.5 shout).`;
 }
 
 export function generateRecoveryMangaPrompt(targetLang) {
   return `OCR and translate ALL visible text in this manga/comic image into ${targetLang}.
 Return ONLY a valid minified JSON array starting with [ and ending with ]. No markdown.
-Item format: {"box_2d":[ymin,xmin,ymax,xmax],"translation":"translated text"}
+Item format: {"box_2d":[ymin,xmin,ymax,xmax],"original":"src","translation":"translated text"}
 Rules:
 - box_2d uses integers 0..1000: [ymin,xmin,ymax,xmax] (0=top/left, 1000=bottom/right).
 - Tightly enclose text inside each bubble without crossing borders.
