@@ -6,7 +6,7 @@ export function generateMangaPrompt(targetLang) {
 Return ONLY a single-line minified JSON array (no markdown/newlines), or [] if no text.
 Schema per item: {"box_2d":[ymin,xmin,ymax,xmax],"original":"src","translation":"${targetLang}"}
 Rules:
-- "box_2d": [ymin,xmin,ymax,xmax] integers 0..1000 (Y first: top,left,bottom,right; ymin<ymax, xmin<xmax), tightly enclosing text INSIDE each bubble border. Never merge separate bubbles.
+- "box_2d": [ymin,xmin,ymax,xmax] integers 0..1000 (Y first: top,left,bottom,right; ymin<ymax, xmin<xmax), tightly enclosing text INSIDE each bubble border. Never merge separate bubbles; emit 1 separate object per bubble/box/SFX.
 - Optional keys ONLY when non-default: "shape":"thought"|"box"|"sfx"|"floating", "align":"left"|"right", "font_scale":number (0.6 whisper, 1.5 shout).`;
 }
 
@@ -450,11 +450,15 @@ function normalizeAlign(value) {
   return 'center';
 }
 
-function normalizeOrientation(value, width, height) {
+const CJK_VERTICAL_RE = /[\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF]/;
+
+function normalizeOrientation(value, width, height, originalText = '') {
   const raw = String(value || '').trim().toLowerCase();
   if (raw.includes('vert')) return 'vertical';
   if (raw.includes('horiz')) return 'horizontal';
-  return height / Math.max(0.1, width) > 1.6 ? 'vertical' : 'horizontal';
+  return height / Math.max(0.1, width) > 1.65 && (!originalText || CJK_VERTICAL_RE.test(originalText))
+    ? 'vertical'
+    : 'horizontal';
 }
 
 function clampInt(value, min, max) {
@@ -544,7 +548,8 @@ export function parseMangaOutput(text, options = {}) {
         const orientation = normalizeOrientation(
           getFirstDefinedValue(item, ['orientation', 'direction', 'writing_mode']),
           geometry.width,
-          geometry.height
+          geometry.height,
+          original
         );
         const parsedLineCount = clampInt(
           Number.parseInt(getFirstDefinedValue(item, ['line_count', 'lineCount', 'lines']) ?? 0, 10),

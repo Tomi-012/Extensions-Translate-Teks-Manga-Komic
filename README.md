@@ -1,15 +1,16 @@
-# Screen Translator Pro - Manga/Comic Translator v2.3.5
+# Screen Translator Pro - Manga/Comic Translator v2.3.6
 
 Ekstensi Chrome (Manifest V3) penerjemah manga, komik, dan teks layar bertenaga AI dengan **Zero-Hardcode Dynamic Vision Auto-Discovery (`< 30` detik)**, **Multi-Provider Auto & Round-Robin**, serta **Precision Bubble Overlay Engine** (Auto-Crop Letterbox + Anti-Leak Pixel Refiner + Whole-Word Typography).
 
-## Fitur Utama & Pembaruan (v2.3.5)
+## Fitur Utama & Pembaruan (v2.3.6)
 
-### 0. Turbo Vision Pipeline (Render Sekaligus Tanpa Kedip + Routing Tercepat & Round-Robin Terverifikasi)
+### 0. Multi-Language Typography Engine, Sharp OCR Scaling & Zero-Peek Bubble Refiner (v2.3.6)
+- **Ukuran Teks Akurat & Terbaca di Semua Bahasa (Jepang, Mandarin, Thai, Indonesia, Inggris, Korea, Arab RTL, Rusia, Jerman):** aksara tanpa spasi (`ja`, `zh`, `th`, `km`, `lo`, `my`) kini otomatis membungkus rapi pada ukuran font penuh (bebas bug 1 baris mikro); kata panjang (`kekalahanmu`, `pertarungan`) di bubble sempit-tinggi dipecah rapi dengan soft-hyphen (`-`) tanpa batas 12px.
+- **Aspect-Aware OCR Scaling (~1.45 MP, max 1800px, JPEG Q=85):** halaman manga/webtoon panjang tetap tajam tanpa buram agar ejaan nama & teks kecil 100% akurat.
+- **Zero-Peek Bubble Refiner:** kotak non-closed memakai union `raw ∪ inkBox + padding`, kotak narasi tinggi lebih toleran pergeseran, dan oval tidak lagi memotong ujung bawah teks.
 - **Tampil Sekaligus Setelah Selesai Penuh:** Streaming SSE tetap aktif di balik layar untuk kecepatan koneksi & deteksi liveness *Smart Hedge*, namun semua bubble baru dirender serentak 1× setelah selesai penuh (bebas kedip, 0 pergeseran layout, hemat CPU).
 - **Routing `Auto (Tercepat & Fallback)` & `Auto Round-Robin` Stabil 100%:** cincin rotasi Round-Robin deterministik kebal jitter latensi EMA + cache scope per mode/model.
-- **Prompt Ringkas Ber-Anchor OCR (`{"box_2d":[...],"original":"src","translation":"..."}`):** menjaga akurasi pembacaan kanji/hangul/hanzi 10/10 bahkan pada model ringan 4B & Nemotron sekaligus memangkas overhead instruksi.
-- **Capture & Encode Ringan (`1088px` JPEG Q=80 + `captureVisibleTab` JPEG Q=92):** mengurangi ukuran payload upload & *vision patch token* ~45% sembari mempertahankan ketajaman teks & furigana.
-- **Streaming SSE Real-Time:** bubble terjemahan muncul satu per satu begitu selesai di-decode AI (~0.8–1.2 detik pertama) tanpa menunggu seluruh halaman selesai.
+- **Prompt Ringkas Ber-Anchor OCR (`{"box_2d":[...],"original":"src","translation":"..."}`):** menjaga akurasi pembacaan kanji/hangul/hanzi 10/10 sekaligus memangkas overhead instruksi.
 - **Gemini Native JSON (`responseMimeType: "application/json"`) + Smart Hedged Fallback (Mode Auto):** kandidat #1 tercepat selalu jalan duluan di `t = 0d`, dan hanya bila macet `> 4.5d` tanpa output baru menembak 1 cadangan provider cepat lain (tidak pernah ke ModelScope agar hemat Magicubes).
 
 ### 1. Zero-Hardcode Smart Multimodal Auto-Discovery & Full-Scan Manual

@@ -195,6 +195,8 @@
 
 .st-text-content.allow-word-break {
   overflow-wrap: break-word !important;
+  hyphens: manual !important;
+  -webkit-hyphens: manual !important;
 }
 
 .st-text-box.is-box .st-text-content {

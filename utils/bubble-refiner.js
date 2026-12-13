@@ -259,8 +259,8 @@ function findClosedBubbleInterior(data, imgW, imgH, roiX1, roiY1, roiX2, roiY2, 
   let maxX = -1;
   let filledArea = 0;
 
-  // Batas ketat luas flood-fill (mencegah ledakan menutupi wajah putih karakter!)
-  const maxAllowedArea = Math.min(winW * winH * 0.9, Math.max(roiArea * 3.0, 2200));
+  // Batas ketat luas flood-fill (cukup lega untuk kotak narasi tertutup namun mencegah ledakan ke artwork)
+  const maxAllowedArea = Math.min(winW * winH * 0.92, Math.max(roiArea * 6.5, 4500));
 
   while (head < tail) {
     const pos = queue[head++];
@@ -375,10 +375,10 @@ function findClosedBubbleInterior(data, imgW, imgH, roiX1, roiY1, roiX2, roiY2, 
       if (rowMaxX[ly] < rowMinX[ly]) return true;
       const w = rowMaxX[ly] - rowMinX[ly] + 1;
       const mid = (rowMinX[ly] + rowMaxX[ly]) / 2;
-      const offCenter = Math.abs(mid - refMidX) > Math.max(8, refW * 0.18);
-      // Hanya pangkas baris off-center yang menyempit (leher double-bubble / ekor) atau ujung ekor sangat runcing (<16%)
+      const offCenter = Math.abs(mid - refMidX) > Math.max(10, refW * 0.24);
+      // Hanya pangkas baris off-center yang menyempit (leher double-bubble / ekor) atau ujung ekor sangat runcing (<14%)
       // JANGAN pangkas tutup lengkung oval yang simetris!
-      return (w < refW * 0.62 && offCenter) || w < refW * 0.16;
+      return (w < refW * 0.58 && offCenter) || w < refW * 0.14;
     };
     while (bodyMinY < roiLy1 && isNeckOrTailRow(bodyMinY)) bodyMinY++;
     while (bodyMaxY > roiLy2 && isNeckOrTailRow(bodyMaxY)) bodyMaxY--;
@@ -420,19 +420,6 @@ function findClosedBubbleInterior(data, imgW, imgH, roiX1, roiY1, roiX2, roiY2, 
   const bubbleH = bodyMaxY - bodyMinY + 1;
   if (bubbleW < 10 || bubbleH < 10) return null;
 
-  // Anti-explosion & anti-shift guard:
-  if (bubbleW > roiW * 1.85 || bubbleH > roiH * 2.15 || bubbleW * bubbleH > roiArea * 3.1) {
-    return { leaked: true };
-  }
-
-  const roiCx = (roiX1 + roiX2) / 2;
-  const roiCy = (roiY1 + roiY2) / 2;
-  const bubCx = winX1 + (bodyMinX + bodyMaxX) / 2;
-  const bubCy = winY1 + (bodyMinY + bodyMaxY) / 2;
-  if (Math.abs(bubCx - roiCx) > Math.max(roiW * 0.34, 24) || Math.abs(bubCy - roiCy) > Math.max(roiH * 0.36, 26)) {
-    return { leaked: true };
-  }
-
   // Hitung kontur luas interior (bebas ekor/leher & efek huruf) untuk membedakan kotak, oval, atau leak
   let contourArea = 0;
   for (let ly = bodyMinY; ly <= bodyMaxY; ly++) {
@@ -445,6 +432,31 @@ function findClosedBubbleInterior(data, imgW, imgH, roiX1, roiY1, roiX2, roiY2, 
   const outerBoxArea = bubbleW * bubbleH;
   const fillRatio = contourArea / Math.max(1, outerBoxArea);
   if (fillRatio < 0.66) {
+    return { leaked: true };
+  }
+
+  const watertightClosed =
+    touchedOuterWall === 0 &&
+    fillRatio >= 0.70 &&
+    bubbleW <= imgW * 0.62 &&
+    bubbleH <= imgH * 0.45;
+  const isCrispRectClosed = watertightClosed && fillRatio >= 0.85;
+  const maxWMult = isCrispRectClosed ? 3.4 : watertightClosed ? 3.0 : 1.85;
+  const maxHMult = isCrispRectClosed ? 3.8 : watertightClosed ? 3.2 : 2.15;
+  const maxAreaMult = isCrispRectClosed ? 7.5 : watertightClosed ? 6.5 : 3.1;
+
+  // Anti-explosion & anti-shift guard:
+  if (bubbleW > roiW * maxWMult || bubbleH > roiH * maxHMult || bubbleW * bubbleH > roiArea * maxAreaMult) {
+    return { leaked: true };
+  }
+
+  const roiCx = (roiX1 + roiX2) / 2;
+  const roiCy = (roiY1 + roiY2) / 2;
+  const bubCx = winX1 + (bodyMinX + bodyMaxX) / 2;
+  const bubCy = winY1 + (bodyMinY + bodyMaxY) / 2;
+  const maxShiftX = isCrispRectClosed ? Math.max(bubbleW * 0.52, 56) : watertightClosed ? Math.max(bubbleW * 0.42, 48) : Math.max(roiW * 0.34, 24);
+  const maxShiftY = isCrispRectClosed ? Math.max(bubbleH * 0.55, 64) : watertightClosed ? Math.max(bubbleH * 0.42, 48) : Math.max(roiH * 0.36, 26);
+  if (Math.abs(bubCx - roiCx) > maxShiftX || Math.abs(bubCy - roiCy) > maxShiftY) {
     return { leaked: true };
   }
   // Kotak persegi panjang sejati punya sudut penuh di 8% atas & 92% bawah (>=88% lebar),
@@ -648,16 +660,16 @@ function detectTextInkAndFont(data, imgW, imgH, searchBox, bg, bubbleMask = null
     return runs;
   };
 
-  const isVerticalText = orientation === 'vertical' || (h / Math.max(1, w) > 1.55 && orientation !== 'horizontal');
-  const primaryRuns = isVerticalText
-    ? extractRuns(colCounts, Math.max(2, Math.round(h * 0.04)))
-    : extractRuns(rowCounts, Math.max(2, Math.round(w * 0.04)));
+  const rowRuns = extractRuns(rowCounts, Math.max(2, Math.round(w * 0.04)));
+  const colRuns = extractRuns(colCounts, Math.max(2, Math.round(h * 0.04)));
+  const useVerticalRuns = orientation === 'vertical' && colRuns.length >= rowRuns.length;
+  const primaryRuns = useVerticalRuns ? colRuns : rowRuns;
 
   let estimatedFontPx = null;
   if (primaryRuns.length > 0) {
     primaryRuns.sort((a, b) => a - b);
     const medianRun = primaryRuns[Math.floor(primaryRuns.length / 2)];
-    estimatedFontPx = clamp(medianRun * 1.05, 8, Math.max(18, imgH * 0.065));
+    estimatedFontPx = clamp(medianRun * 1.08, 10, Math.max(22, imgH * 0.065));
   }
 
   const pad = Math.max(2, Math.round(Math.min(imgW, imgH) * 0.003));
@@ -779,7 +791,7 @@ export function refineBlocksWithImageData(blocks, imageData) {
     let isElliptical = false;
 
     if (isClosedBubble) {
-      const insetBorder = bubbleInfo.isRectangular ? 2 : 3;
+      const insetBorder = bubbleInfo.isRectangular ? 2 : 1;
       const innerBound = {
         x1: Math.max(barrier.x1, bubbleInfo.outer.x1 + insetBorder),
         y1: Math.max(barrier.y1, bubbleInfo.outer.y1 + insetBorder),
@@ -834,24 +846,26 @@ export function refineBlocksWithImageData(blocks, imageData) {
         };
       }
     } else if (inkAnalysis?.inkBox) {
-      // Open / borderless / leaked bubble: KETAT di sekitar tinta asli (+ padding kecil 4px),
-      // TIDAK PERNAH meledak menelan wajah karakter atau bubble sebelah!
+      // Open / borderless / leaked bubble: untuk kotak non-floating/SFX, JANGAN menyusut lebih kecil dari raw VLM
+      // agar 0 huruf/outline asli mengintip; pakai UNION(raw, inkBox) + padding aman dibatasi barrier tetangga.
       const roiW = rawX2 - rawX1 + 1;
       const roiH = rawY2 - rawY1 + 1;
-      const padX = Math.max(3, Math.min(8, Math.round(roiW * 0.05)));
-      const padY = Math.max(3, Math.min(8, Math.round(roiH * 0.05)));
+      const isThinBanner = roiH < imgH * 0.035;
+      const padX = Math.max(4, Math.min(14, Math.round(roiW * 0.045)));
+      const padY = isThinBanner
+        ? Math.max(6, Math.min(18, Math.round(roiH * 0.14)))
+        : Math.max(5, Math.min(16, Math.round(roiH * 0.06)));
+      const uX1 = isFloatingOrSfx ? inkAnalysis.inkBox.x1 : Math.min(rawX1, inkAnalysis.inkBox.x1);
+      const uY1 = isFloatingOrSfx ? inkAnalysis.inkBox.y1 : Math.min(rawY1, inkAnalysis.inkBox.y1);
+      const uX2 = isFloatingOrSfx ? inkAnalysis.inkBox.x2 : Math.max(rawX2, inkAnalysis.inkBox.x2);
+      const uY2 = isFloatingOrSfx ? inkAnalysis.inkBox.y2 : Math.max(rawY2, inkAnalysis.inkBox.y2);
       finalBoxPx = {
-        x1: clamp(inkAnalysis.inkBox.x1 - padX, Math.max(barrier.x1, rawX1), rawX2),
-        y1: clamp(inkAnalysis.inkBox.y1 - padY, Math.max(barrier.y1, rawY1), rawY2),
-        x2: clamp(inkAnalysis.inkBox.x2 + padX, rawX1, Math.min(barrier.x2, rawX2)),
-        y2: clamp(inkAnalysis.inkBox.y2 + padY, rawY1, Math.min(barrier.y2, rawY2))
+        x1: clamp(uX1 - padX, barrier.x1, rawX2),
+        y1: clamp(uY1 - padY, barrier.y1, rawY2),
+        x2: clamp(uX2 + padX, rawX1, barrier.x2),
+        y2: clamp(uY2 + padY, rawY1, barrier.y2)
       };
-      safeBoxPx = {
-        x1: Math.max(barrier.x1, rawX1),
-        y1: Math.max(barrier.y1, rawY1),
-        x2: Math.min(barrier.x2, rawX2),
-        y2: Math.min(barrier.y2, rawY2)
-      };
+      safeBoxPx = { ...finalBoxPx };
     }
 
     let refinedShape = shape;

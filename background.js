@@ -17,8 +17,10 @@ import { detectLetterboxCrop, remapBlocksFromCrop } from './utils/manga-cropper.
 const log = (...args) => console.log('[Background]', ...args);
 const logError = (...args) => console.error('[Background]', ...args);
 
-const OCR_MAX_IMAGE_DIMENSION = 1088;
-const OCR_JPEG_QUALITY = 0.80;
+// Aspect-aware pixel-budget OCR scaling (~1.45 MP, max 1800px) agar halaman manga/webtoon tinggi tetap tajam
+const OCR_MAX_IMAGE_DIMENSION = 1800;
+const OCR_MAX_PIXELS = 1450000;
+const OCR_JPEG_QUALITY = 0.85;
 
 // In-memory cache of recent screenshot translations
 const OCR_RESULT_CACHE = new Map();
@@ -544,7 +546,10 @@ async function optimizeScreenshotForOcr(dataUrl) {
     }
 
     const longestSide = Math.max(sw, sh);
-    const scale = Math.min(1, OCR_MAX_IMAGE_DIMENSION / longestSide);
+    const dimScale = longestSide > OCR_MAX_IMAGE_DIMENSION ? OCR_MAX_IMAGE_DIMENSION / longestSide : 1;
+    const pixelCount = sw * sh;
+    const areaScale = pixelCount > OCR_MAX_PIXELS ? Math.sqrt(OCR_MAX_PIXELS / pixelCount) : 1;
+    const scale = Math.min(1, dimScale, areaScale);
     const targetWidth = Math.max(1, Math.round(sw * scale));
     const targetHeight = Math.max(1, Math.round(sh * scale));
     const canvas = new OffscreenCanvas(targetWidth, targetHeight);
