@@ -1,11 +1,13 @@
-# Screen Translator Pro - Manga/Comic Translator v2.3.6
+# Screen Translator Pro - Manga/Comic Translator v2.3.7
 
-Ekstensi Chrome (Manifest V3) penerjemah manga, komik, dan teks layar bertenaga AI dengan **Zero-Hardcode Dynamic Vision Auto-Discovery (`< 30` detik)**, **Multi-Provider Auto & Round-Robin**, serta **Precision Bubble Overlay Engine** (Auto-Crop Letterbox + Anti-Leak Pixel Refiner + Whole-Word Typography).
+Ekstensi Chrome (Manifest V3) penerjemah manga, komik, dan teks layar bertenaga AI dengan **Zero-Hardcode Dynamic Vision Auto-Discovery (`< 30` detik)**, **Multi-Provider Auto & Round-Robin**, serta **Precision Bubble Overlay Engine** (Auto-Crop Letterbox + Component-Isolated BFS Refiner + Auto Pixel/XY Coord Repair + Whole-Word Multi-Script Typography).
 
-## Fitur Utama & Pembaruan (v2.3.6)
+## Fitur Utama & Pembaruan (v2.3.7)
 
-### 0. Multi-Language Typography Engine, Sharp OCR Scaling & Zero-Peek Bubble Refiner (v2.3.6)
-- **Ukuran Teks Akurat & Terbaca di Semua Bahasa (Jepang, Mandarin, Thai, Indonesia, Inggris, Korea, Arab RTL, Rusia, Jerman):** aksara tanpa spasi (`ja`, `zh`, `th`, `km`, `lo`, `my`) kini otomatis membungkus rapi pada ukuran font penuh (bebas bug 1 baris mikro); kata panjang (`kekalahanmu`, `pertarungan`) di bubble sempit-tinggi dipecah rapi dengan soft-hyphen (`-`) tanpa batas 12px.
+### 0. Precision Bubble Placement, Auto Pixel-Coord Repair & Multi-Language Typography (v2.3.7)
+- **Auto Pixel-Space & XY Coordinate Fix:** secara otomatis mendeteksi & menormalkan model VLM yang mengembalikan koordinat piksel asli (`0..W x 0..H`) atau sumbu `xy`/`yx` tertukar berdasarkan bukti piksel gambar nyata — sehingga bubble tidak pernah mengumpul di satu sisi layar.
+- **Component-Isolated BFS Anti-Leak & Accurate Shape Classification:** setiap benih BFS diuji dalam komponen terpisah agar kotak VLM yang sedikit melewati border hitam tidak pernah bocor keluar ke gambar; kotak narasi persegi & bubble tepi panel tidak lagi salah menjadi oval; serta dua baris teks bertumpuk vertikal tidak saling terpotong barrier.
+- **Whole-Word First & Multi-Language Readability (Jepang, Mandarin, Thai, Indonesia, Inggris, Korea, Arab RTL, Rusia, Jerman):** kata pendek (`HUH?`, `I CAN'T.`, `Mengapa...`, `Makanan`) selalu utuh tanpa pernah terpotong tengah huruf; kata panjang (`>= 8` huruf seperti `kekalahanmu`) dipecah silabis rapi dengan tanda hubung `-`; aksara tanpa spasi (`ja`, `zh`, `th`) membungkus penuh pada ukuran tajam.
 - **Aspect-Aware OCR Scaling (~1.45 MP, max 1800px, JPEG Q=85):** halaman manga/webtoon panjang tetap tajam tanpa buram agar ejaan nama & teks kecil 100% akurat.
 - **Zero-Peek Bubble Refiner:** kotak non-closed memakai union `raw ∪ inkBox + padding`, kotak narasi tinggi lebih toleran pergeseran, dan oval tidak lagi memotong ujung bawah teks.
 - **Tampil Sekaligus Setelah Selesai Penuh:** Streaming SSE tetap aktif di balik layar untuk kecepatan koneksi & deteksi liveness *Smart Hedge*, namun semua bubble baru dirender serentak 1× setelah selesai penuh (bebas kedip, 0 pergeseran layout, hemat CPU).

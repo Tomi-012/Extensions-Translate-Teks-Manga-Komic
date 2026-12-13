@@ -545,11 +545,12 @@
    * Mengukur apakah teks pada `fontSize` muat secara KEDUA DIMENSI (lebar DAN tinggi)
    * di dalam area innerW x innerH (mendukung seluruh bahasa: Latin, CJK, Thai, Arab RTL, Cyrillic, Hangul).
    */
-  function doesTextFit(text, fontSize, innerW, innerH, styleSpec, allowWordBreak = false) {
+  function doesTextFit(text, fontSize, innerW, innerH, styleSpec, breakMode = 'none') {
     const probe = getSharedMeasureProbe();
     const lineHeight = fontSize * styleSpec.lineHeightFactor;
     const isNonSpace = containsNonSpaceScript(text);
     const isRtl = containsRtlScript(text);
+    const mode = breakMode === true ? 'break' : breakMode === false ? 'none' : breakMode;
     probe.style.width = `${Math.max(8, innerW).toFixed(2)}px`;
     probe.style.fontFamily = styleSpec.fontFamily;
     probe.style.fontSize = `${fontSize.toFixed(2)}px`;
@@ -560,10 +561,12 @@
     probe.style.textTransform = styleSpec.textTransform;
     probe.style.textAlign = styleSpec.textAlign;
     probe.style.direction = isRtl ? 'rtl' : 'ltr';
-    probe.style.overflowWrap = allowWordBreak || isNonSpace ? 'break-word' : 'normal';
+    // 'none' = kata utuh; 'hyphen' = hanya boleh pecah di spasi / tanda hubung / soft-hyphen (\u00AD);
+    // 'break' = darurat pecah antar karakter (CJK/Thai atau kata super panjang di kotak mikro)
+    probe.style.overflowWrap = mode === 'break' || isNonSpace ? 'break-word' : 'normal';
     probe.style.wordBreak = 'normal';
     probe.style.lineBreak = isNonSpace ? 'strict' : 'auto';
-    probe.style.hyphens = allowWordBreak && !isNonSpace && !isRtl ? 'manual' : 'none';
+    probe.style.hyphens = (mode === 'hyphen' || mode === 'break') && !isNonSpace && !isRtl ? 'manual' : 'none';
     probe.textContent = text;
 
     // Safety margin ketat (-1.0px) agar descender (g/y/p) & sub-pixel rounding tidak pernah terpotong!
@@ -577,12 +580,14 @@
   }
 
   /**
-   * Binary search ukuran font optimal Multi-Bahasa 2-Tahap Readable-First:
+   * Binary search ukuran font optimal Multi-Bahasa 3-Tahap Readable-First:
    * - Aksara tanpa spasi (Jepang, Mandarin, Thai, Khmer, Lao, Myanmar): wrapping alami penuh sampai `highInit`.
    * - Bahasa berspasi (Indonesia, Inggris, Jerman, Rusia, Korea, Arab, dll.):
-   *   Tahap 1 mencari kata utuh >= preferredReadableFont. Jika 1 kata panjang (mis. "kekalahanmu") memaksa
-   *   teks mengecil terlalu kecil di bubble sempit-tinggi, Tahap 2 menguji soft-hyphenation sampai PENUH `highInit`
-   *   (TANPA batas 12px!) lalu memilih ukuran yang lebih besar & terbaca jelas.
+   *   1) Tahap 1 (Whole-word): kata utuh >= 11px -> langsung dipakai (kata pendek "HUH?", "Makanan", "Mengapa..."
+   *      TIDAK PERNAH dipotong tengah huruf!).
+   *   2) Tahap 2A (Soft-hyphen silabis): jika kata panjang >= 8 huruf (mis. "kekalahanmu", "pertarungan") memaksa
+   *      font turun < 11px, uji pemecahan silabis rapi (`\u00AD` + `overflow-wrap: normal`) hingga penuh `highInit`.
+   *   3) Tahap 2B (Darurat): pecah karakter hanya jika Tahap 1 & 2A sama sekali tidak muat di 7.5px.
    */
   function findOptimalFontSize(text, boxW, boxH, padX, padY, block, styleSpec, vh) {
     const innerW = Math.max(12, boxW - padX * 2);
@@ -609,16 +614,16 @@
 
     const boxCap = Math.max(minEmergencyFont, Math.min(maxCap, innerH * 0.78));
     const highInit = Math.max(minEmergencyFont, Math.min(naturalCap, boxCap));
-    const preferredReadableFont = Math.max(11.5, highInit * 0.88);
+    const preferredReadableFont = Math.min(highInit, 11.0);
 
-    const searchMax = (candText, lowBound, highBound, allowBreak) => {
+    const searchMax = (candText, lowBound, highBound, breakMode) => {
       if (highBound <= lowBound) {
-        return { fits: doesTextFit(candText, lowBound, innerW, innerH, styleSpec, allowBreak).fits, fontSize: lowBound };
+        return { fits: doesTextFit(candText, lowBound, innerW, innerH, styleSpec, breakMode).fits, fontSize: lowBound };
       }
-      if (doesTextFit(candText, highBound, innerW, innerH, styleSpec, allowBreak).fits) {
+      if (doesTextFit(candText, highBound, innerW, innerH, styleSpec, breakMode).fits) {
         return { fits: true, fontSize: Math.round(highBound * 2) / 2 };
       }
-      if (!doesTextFit(candText, lowBound, innerW, innerH, styleSpec, allowBreak).fits) {
+      if (!doesTextFit(candText, lowBound, innerW, innerH, styleSpec, breakMode).fits) {
         return { fits: false, fontSize: lowBound };
       }
       let low = lowBound;
@@ -626,7 +631,7 @@
       let best = lowBound;
       for (let iter = 0; iter < 9; iter++) {
         const mid = (low + high) / 2;
-        if (doesTextFit(candText, mid, innerW, innerH, styleSpec, allowBreak).fits) {
+        if (doesTextFit(candText, mid, innerW, innerH, styleSpec, breakMode).fits) {
           best = mid;
           low = mid;
         } else {
@@ -638,21 +643,29 @@
     };
 
     if (isNonSpace) {
-      const res = searchMax(text, minEmergencyFont, highInit, true);
-      return { fontSize: res.fontSize, allowWordBreak: true, renderText: text };
+      const res = searchMax(text, minEmergencyFont, highInit, 'break');
+      return { fontSize: res.fontSize, breakMode: 'break', allowWordBreak: true, renderText: text };
     }
 
-    const s1 = searchMax(text, minWholeWordFont, highInit, false);
+    const s1 = searchMax(text, minWholeWordFont, highInit, 'none');
     if (s1.fits && s1.fontSize >= preferredReadableFont) {
-      return { fontSize: s1.fontSize, allowWordBreak: false, renderText: text };
+      return { fontSize: s1.fontSize, breakMode: 'none', allowWordBreak: false, renderText: text };
     }
 
     const hyphenated = insertSoftHyphens(text);
-    const s2 = searchMax(hyphenated, minEmergencyFont, highInit, true);
-    if (!s1.fits || (s2.fits && s2.fontSize >= s1.fontSize * 1.15)) {
-      return { fontSize: s2.fontSize, allowWordBreak: true, renderText: hyphenated };
+    if (hyphenated !== text) {
+      const s2a = searchMax(hyphenated, minWholeWordFont, highInit, 'hyphen');
+      if ((!s1.fits && s2a.fits) || (s2a.fits && s2a.fontSize >= s1.fontSize * 1.15)) {
+        return { fontSize: s2a.fontSize, breakMode: 'hyphen', allowWordBreak: false, renderText: hyphenated };
+      }
     }
-    return { fontSize: s1.fontSize, allowWordBreak: false, renderText: text };
+
+    if (s1.fits) {
+      return { fontSize: s1.fontSize, breakMode: 'none', allowWordBreak: false, renderText: text };
+    }
+
+    const s2b = searchMax(hyphenated, minEmergencyFont, highInit, 'break');
+    return { fontSize: s2b.fontSize, breakMode: 'break', allowWordBreak: true, renderText: hyphenated };
   }
 
   /**
@@ -695,7 +708,7 @@
       item: it
     }));
 
-    const gapPx = 3;
+    const gapPx = 1;
     for (let pass = 0; pass < 8; pass++) {
       let changed = false;
       for (let i = 0; i < rects.length; i++) {
@@ -768,9 +781,17 @@
         fontSize > 6.5 &&
         (textSpan.scrollHeight > maxAvailH || textSpan.scrollWidth > maxAvailW)
       ) {
-        if (textSpan.scrollWidth > maxAvailW && !textSpan.classList.contains('allow-word-break')) {
+        // Coba turunkan ukuran font dulu (-0.5px) agar kata pendek ("Mengapa...", "I CAN'T.", "CHAPTER")
+        // TIDAK pernah terpotong tengah huruf gara-gara sub-pixel rounding 0.5px!
+        if (textSpan.scrollWidth > maxAvailW && fontSize <= 9.5 && !textSpan.classList.contains('allow-word-break')) {
+          const hyph = insertSoftHyphens(textSpan.textContent || '');
+          if (hyph !== (textSpan.textContent || '') && !textSpan.classList.contains('allow-soft-hyphen')) {
+            textSpan.classList.add('allow-soft-hyphen');
+            textSpan.textContent = hyph;
+            if (textSpan.scrollHeight <= maxAvailH && textSpan.scrollWidth <= maxAvailW) break;
+          }
           textSpan.classList.add('allow-word-break');
-          textSpan.textContent = insertSoftHyphens(textSpan.textContent || '');
+          textSpan.textContent = hyph;
           if (textSpan.scrollHeight <= maxAvailH && textSpan.scrollWidth <= maxAvailW) break;
         }
         fontSize = Math.max(6.5, fontSize - 0.5);
@@ -820,11 +841,11 @@
       let height = Math.max(MIN_BOX_H, (block.height / 100) * vh);
 
       const shape = block.shape || 'bubble';
-      const isTransparent = (block.bgColor || '') === 'transparent' || shape === 'sfx' || shape === 'floating';
+      const isTransparent = (block.bgColor || '') === 'transparent' || shape === 'sfx';
       const isEllipticalBubble = Boolean(block.isElliptical && !isTransparent && (shape === 'bubble' || shape === 'thought'));
 
       // Untuk non-elips, pastikan seluruh area tinta asli (`inkBox`) tertutup rapat
-      if (!isEllipticalBubble && block.inkBox && shape !== 'sfx' && shape !== 'floating') {
+      if (!isEllipticalBubble && !isTransparent && block.inkBox) {
         const inkL = anchorX + (block.inkBox.x / 100) * vw;
         const inkT = anchorY + (block.inkBox.y / 100) * vh;
         const inkR = inkL + (block.inkBox.width / 100) * vw;
@@ -906,7 +927,7 @@
         lineHeightFactor: shape === 'sfx' ? 1.06 : isCompactBox ? 1.07 : 1.13
       };
 
-      const { fontSize, allowWordBreak, renderText } = findOptimalFontSize(
+      const { fontSize, breakMode, allowWordBreak, renderText } = findOptimalFontSize(
         translation,
         width,
         height,
@@ -955,7 +976,11 @@
       }
 
       const textSpan = document.createElement('span');
-      textSpan.className = allowWordBreak || isNonSpace ? 'st-text-content allow-word-break' : 'st-text-content';
+      textSpan.className = allowWordBreak || isNonSpace
+        ? 'st-text-content allow-word-break'
+        : breakMode === 'hyphen'
+          ? 'st-text-content allow-soft-hyphen'
+          : 'st-text-content';
       textSpan.textContent = renderText || translation;
       textSpan.style.setProperty('font-size', `${fontSize.toFixed(1)}px`, 'important');
       textSpan.style.setProperty('line-height', `${lineHeight.toFixed(1)}px`, 'important');

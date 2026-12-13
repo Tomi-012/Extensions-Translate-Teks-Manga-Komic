@@ -193,6 +193,13 @@
   background: transparent !important;
 }
 
+.st-text-content.allow-soft-hyphen {
+  overflow-wrap: normal !important;
+  word-break: normal !important;
+  hyphens: manual !important;
+  -webkit-hyphens: manual !important;
+}
+
 .st-text-content.allow-word-break {
   overflow-wrap: break-word !important;
   hyphens: manual !important;

@@ -2,21 +2,21 @@
 // Prompt Grounding VLM (box_2d skala 0-1000) & Parser Geometri Tangguh untuk Manga/Komik.
 
 export function generateMangaPrompt(targetLang) {
-  return `Manga/comic Vision OCR & translator. Detect, localize precisely, and translate EVERY visible text in the image into natural, concise ${targetLang} (speech bubbles, double-bubble lobes separately, thought bubbles, narration boxes, SFX, signs, whispers).
+  return `Manga/comic Vision OCR & translator. Detect, localize precisely, and translate EVERY visible comic text in the image into natural, concise ${targetLang} (speech bubbles, double-bubble lobes & stepped narration boxes separately, thought bubbles, narration boxes, SFX, signs, whispers). Ignore OS status bars, browser URL/nav bars, and floating app icons.
 Return ONLY a single-line minified JSON array (no markdown/newlines), or [] if no text.
 Schema per item: {"box_2d":[ymin,xmin,ymax,xmax],"original":"src","translation":"${targetLang}"}
 Rules:
-- "box_2d": [ymin,xmin,ymax,xmax] integers 0..1000 (Y first: top,left,bottom,right; ymin<ymax, xmin<xmax), tightly enclosing text INSIDE each bubble border. Never merge separate bubbles; emit 1 separate object per bubble/box/SFX.
+- "box_2d": [ymin,xmin,ymax,xmax] NORMALIZED integers 0..1000 (Y first: 0=top/left edge, 1000=bottom/right edge, NEVER raw pixel coordinates; ymin<ymax, xmin<xmax), tightly enclosing all text lines INSIDE each bubble/box border. Never merge separate bubbles or stepped columns; emit 1 separate object per bubble/box/SFX.
 - Optional keys ONLY when non-default: "shape":"thought"|"box"|"sfx"|"floating", "align":"left"|"right", "font_scale":number (0.6 whisper, 1.5 shout).`;
 }
 
 export function generateRecoveryMangaPrompt(targetLang) {
-  return `OCR and translate ALL visible text in this manga/comic image into ${targetLang}.
+  return `OCR and translate ALL visible comic text in this manga/comic image into ${targetLang}. Ignore phone status bars and browser UI bars.
 Return ONLY a valid minified JSON array starting with [ and ending with ]. No markdown.
 Item format: {"box_2d":[ymin,xmin,ymax,xmax],"original":"src","translation":"translated text"}
 Rules:
-- box_2d uses integers 0..1000: [ymin,xmin,ymax,xmax] (0=top/left, 1000=bottom/right).
-- Tightly enclose text inside each bubble without crossing borders.
+- box_2d MUST use normalized integers 0..1000 (NOT pixel coordinates): [ymin,xmin,ymax,xmax] (0=top/left, 1000=bottom/right).
+- Tightly enclose all text inside each bubble without crossing borders.
 - Return EVERY visible text bubble/caption/SFX as a separate object, or [] if none.`;
 }
 
